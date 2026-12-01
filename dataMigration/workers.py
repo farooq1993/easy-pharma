@@ -672,7 +672,7 @@ def _bulk_import_stock(items, tenant, log_entry, total_items):
                 compny_name=company_map.get(v.get('company_name', '').strip().upper()),
                 product_type=type_map.get(v.get('product_type', 'OTHER').strip().upper()),
                 product_hsn_code='3004',
-                conversion_factor=v.get('conversion_factor') or 1,
+                conversion_factor=max(1, int(v.get('conversion_factor') or 1)),
             )
             for n, v in first.items()
         ]
@@ -721,12 +721,19 @@ def _bulk_import_stock(items, tenant, log_entry, total_items):
                 skipped_duplicate += 1
                 continue
 
-            mrp = float(item.get('mrp') or 0.0)
+            try:
+                mrp = max(0.0, float(item.get('mrp') or 0.0))
+            except (ValueError, TypeError):
+                mrp = 0.0
             purchase_price = round(mrp * 0.8, 2)
-            qty = int(item.get('quantity') or 0)
+            try:
+                # StockBatch quantity fields are PositiveIntegerField (>= 0).
+                qty = max(0, int(float(item.get('quantity') or 0)))
+            except (ValueError, TypeError):
+                qty = 0
             exp_date = item.get('expiry_date') or today_str
 
-            cf = getattr(prod_obj, 'conversion_factor', 1) or 1
+            cf = max(1, int(getattr(prod_obj, 'conversion_factor', 1) or 1))
             unit_sale_price = round(mrp / cf, 2) if cf > 1 else mrp
 
             new_objs.append(StockBatch(

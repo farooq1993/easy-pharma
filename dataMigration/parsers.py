@@ -1367,8 +1367,9 @@ def parse_stock_batches(rows):
             # =====================================================
 
             try:
-                qty = int(float(str(qty_str).replace(',', '').strip()))
-            except:
+                # Clamp negative closing stock from legacy exports to 0 for PositiveIntegerField.
+                qty = max(0, int(float(str(qty_str).replace(',', '').strip())))
+            except (ValueError, TypeError):
                 qty = 0
 
             # =====================================================
