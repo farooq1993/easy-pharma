@@ -159,7 +159,7 @@
                 <h5 class="fw-bold mb-1">Transaction History vs Database Stock Audit</h5>
                 <p class="mb-0 text-white-50 small">
                     This tool cross-references every batch against its transaction history: 
-                    <strong>Expected Stock = Opening + Purchases - Sales + Sales Returns - Expiry Returns</strong>.
+                    <strong>Expected Stock = Opening + Purchases - Sales + Sales Returns - Expiry Returns - Stock Discards</strong>.
                     Any batch with duplicate or missing stock is detected below for one-click correction.
                 </p>
             </div>
@@ -225,6 +225,7 @@
                         <th class="text-center">Purchases</th>
                         <th class="text-center">Sales</th>
                         <th class="text-center">Returns</th>
+                        <th class="text-center">Discards</th>
                         <th class="text-center bg-light" style="min-width: 140px;">
                             <div>Calculated Stock</div>
                             <small class="text-primary fw-normal" style="font-size: 10px;">(From Bill History)</small>
@@ -262,6 +263,9 @@
                         <td class="text-center text-danger fw-semibold">-{{ m.sale }}</td>
                         <td class="text-center text-success">
                             {% if m.returns %}+{{ m.returns }}{% else %}0{% endif %}
+                        </td>
+                        <td class="text-center text-danger">
+                            {% if m.discard %}-{{ m.discard }}{% else %}0{% endif %}
                         </td>
                         <td class="text-center bg-light">
                             <span class="badge badge-stock fw-bold fs-6" style="background-color: #e8f0fe; color: #1a73e8; border: 1px solid #c2e7ff;">
@@ -326,7 +330,7 @@
                 <div class="bg-light p-3 rounded-3 text-muted small">
                     <i class="bi bi-info-circle text-primary me-1"></i>
                     Each batch will be updated to match its true formula:
-                    <strong>Opening + Purchases - Sales + Returns</strong>.
+                    <strong>Opening + Purchases - Sales + Returns - Expiry Returns - Stock Discards</strong>.
                     Physical batch stock will instantly sync across POS, Stock Reports, and Invoices.
                 </div>
             </div>

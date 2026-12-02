@@ -330,7 +330,12 @@ class QuickProductAPI(LoginRequiredMixin,View):
                 product_hsn_code=data.get('hsn_code') or '',
                 conversion_factor=int(data.get('conversion_factor', 1))
             )
-            return JsonResponse({'success': True, 'id': product.id, 'name': product.product_name})
+            return JsonResponse({
+                'success': True,
+                'id': product.id,
+                'name': product.product_name,
+                'product_type_name': product.product_type.name if product.product_type else '',
+            })
         except Exception as e:
             return JsonResponse({'success': False, 'error': str(e)})
     
@@ -380,7 +385,7 @@ class ProductMasterSearchAPI(LoginRequiredMixin,View):
             limit = 50
 
         tenant_id = request.tenant.id
-        cache_key = f'master_search:{tenant_id}:{query.lower()}:lim{limit}'
+        cache_key = f'master_search:v2:{tenant_id}:{query.lower()}:lim{limit}'
         
         nocache = request.GET.get('nocache') == '1'
         if not nocache:
@@ -401,10 +406,10 @@ class ProductMasterSearchAPI(LoginRequiredMixin,View):
             )
 
         products = qs.select_related(
-            'product_tax', 'product_schedule', 'product_content', 'compny_name'
+            'product_tax', 'product_schedule', 'product_type', 'product_content', 'compny_name'
         ).only(
             'id', 'product_name', 'product_packing', 'conversion_factor', 'product_tax__tax_rate',
-            'product_schedule__schedule_name', 'compny_name__company_name', 'product_hsn_code',
+            'product_schedule__schedule_name', 'product_type__name', 'compny_name__company_name', 'product_hsn_code',
             'product_content__content_name'
         ).order_by('product_name')[:limit]
         
@@ -416,6 +421,7 @@ class ProductMasterSearchAPI(LoginRequiredMixin,View):
                 'packing': p.product_packing or '',
                 'conversion_factor': p.conversion_factor or 1,
                 'tax_rate': p.product_tax.tax_rate if p.product_tax else 0,
+                'product_type_name': p.product_type.name if p.product_type else '',
                 'schedule_id': p.product_schedule_id or '',
                 'schedule_name': p.product_schedule.schedule_name if p.product_schedule else '',
                 'company_id': p.compny_name_id or '',
@@ -500,19 +506,19 @@ class AIProductAutoFillAPI(LoginRequiredMixin, View):
 
             prompt = (
                 f"You are an expert Indian pharmacy database AI.\n"
-                f"Given the medicine name: '{product_name}', look up and return accurate specifications and master details used in Indian pharmacy inventory.\n\n"
+                f"Given the medicine name: '{product_name}', return accurate specifications and master details used in Indian pharmacy inventory.\n\n"
                 f"CRITICAL GUIDELINES:\n"
-                f"- You have access to Google Search. If you do not recognize the brand or medicine instantly (e.g., 'Meqsel Tablet'), you MUST use Google Search to find its exact composition, manufacturer, and standard packing (from sites like 1mg, Pharmeasy, etc.).\n"
-                f"- Only if a medicine cannot be found on the internet at all, leave 'company', 'content', and 'packing' as EMPTY strings (\"\"). Do NOT invent details.\n"
+                f"- Do not claim live web or Google Search access. If you are unsure about a medicine's company, content, or packing, leave those fields as EMPTY strings (\"\"). Do NOT invent details.\n"
                 f"- If '{product_name}' is a generic chemical name (e.g. 'Albendazole') and not a brand, leave the 'company' field EMPTY (\"\").\n"
                 f"- For 'packing', if the exact volume or strip size is unknown, leave it empty or provide a safe generic like '1 BOTTLE' or '10 TABLETS / STRIP'. Do NOT hallucinate sizes like 10ML if it could be 30ML.\n"
-                f"- For 'tax_rate', provide the strict Indian GST rate for the molecule (usually 5.0 for standard drugs, 12.0 for essentials/life-saving).\n\n"
+                f"- For medicines classified under HSN 3003 or 3004, use 5% GST unless the specific medicine is known to be exempt (0%). Do not assign 12% to these medicines. If unsure, use 5%.\n"
+                f"- For other HSN categories, provide the applicable GST rate only when known; otherwise use 5% as the safe medicine default.\n\n"
                 f"Fields:\n"
                 f"1. product_name: Full clean brand name with strength (e.g. 'Zerodol SP Tablet')\n"
                 f"2. packing: Standard packaging string (e.g. '10 Tablets / Strip', '100ml Bottle', '1 Injection')\n"
                 f"3. conversion_factor: Integer units per box/strip (e.g. 10 for a strip of 10 tablets, 1 for syrup/injection/creams)\n"
                 f"4. product_type: Product category (e.g. 'Tablet', 'Capsule', 'Syrup', 'Injection', 'Ointment', 'Drops')\n"
-                f"5. tax_rate: Standard GST percentage as number (e.g. 5.0 or 12.0)\n"
+                f"5. tax_rate: GST percentage as a number (normally 5.0 for HSN 3003/3004; 0.0 only for a specifically exempt medicine)\n"
                 f"6. schedule: Drug schedule classification (e.g. 'Schedule H', 'Schedule H1', 'OTC', 'General')\n"
                 f"7. content: Active chemical composition / salt formula (e.g. 'Aceclofenac 100mg + Paracetamol 325mg')\n"
                 f"8. company: Pharmaceutical manufacturer (LEAVE EMPTY if the input is a generic drug name)\n"
@@ -587,10 +593,14 @@ class AIProductAutoFillAPI(LoginRequiredMixin, View):
                 ptype = ProductType.objects.create(tenant=request.tenant, name=type_name.capitalize())
 
             # ── 2. Match or Create ProductTax ──
+            hsn_code = re.sub(r'\D', '', str(ai_data.get('hsn_code') or '30049099')) or '30049099'
             try:
-                tax_rate_val = float(ai_data.get('tax_rate') or 12.0)
+                raw_tax_rate = ai_data.get('tax_rate')
+                tax_rate_val = float(raw_tax_rate) if raw_tax_rate is not None else 5.0
             except (ValueError, TypeError):
-                tax_rate_val = 12.0
+                tax_rate_val = 5.0
+            if hsn_code.startswith(('3003', '3004')) and tax_rate_val != 0:
+                tax_rate_val = 5.0
             ptax = ProductTax.objects.filter(
                 Q(tenant=request.tenant) | Q(tenant__isnull=True),
                 tax_rate=tax_rate_val
@@ -639,7 +649,7 @@ class AIProductAutoFillAPI(LoginRequiredMixin, View):
                     'product_name': ai_data.get('product_name') or product_name,
                     'packing': ai_data.get('packing') or '10 Tablets / Strip',
                     'conversion_factor': int(ai_data.get('conversion_factor') or 1),
-                    'hsn_code': ai_data.get('hsn_code') or '30049099',
+                    'hsn_code': hsn_code,
                     'type_id': ptype.id if ptype else None,
                     'type_name': ptype.name if ptype else '',
                     'tax_id': ptax.id if ptax else None,

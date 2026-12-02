@@ -1,23 +1,29 @@
 from decimal import Decimal
 from datetime import timedelta
+from unittest.mock import Mock, patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.contrib.sessions.middleware import SessionMiddleware
 from django.test import RequestFactory, TestCase
+from django.test.utils import CaptureQueriesContext
+from django.db import connection
 from django.utils import timezone
 
 import json
-from easypharma.models.Items import Products
+from easypharma.models.Items import ProductTax, Products
 from easypharma.models.general_setup import GeneralSetup
-from easypharma.models.purchase_invoice import OpeningStock
+from easypharma.models.purchase_invoice import OpeningStock, OpeningStockItem
 from easypharma.models.sales import SaleInvoice, SaleItem, SalesReturn, SalesReturnItem
-from easypharma.models.stock import StockBatch
+from easypharma.models.stock import StockBatch, StockDiscard
 from easypharma.views.reports import DailySaleReportView
+from easypharma.views.utility import ExpiredStockView, StockMismatchView
 from easypharma.views.purchase import OpeningStockEntryView
+from easypharma.views.master import AIProductAutoFillAPI
 from easypharma.views.sales import (SalesReturnView, SalesReturnListView, SalesReturnDeleteView,
                                    SalesReturnDetailAPIView, CustomerInvoicesAPIView,
-                                   InvoiceItemsAPIView, ProductSalesHistoryAPIView, calculate_sale_summary)
+                                   InvoiceItemsAPIView, ProductSalesHistoryAPIView, POSView,
+                                   calculate_sale_summary)
 from tenants.models import Tenant
 
 
@@ -410,7 +416,6 @@ class SalesReturnFlowTests(TestCase):
         self.assertTrue(data['has_more'])
         self.assertEqual(data['remaining_count'], 2)
 
-        # Query all records
         request_all = self.factory.get(f'/api/sales/product-sales-history/?product_id={self.product.id}&limit=all')
         request_all.tenant = self.tenant
         request_all.user = self.user
@@ -419,3 +424,363 @@ class SalesReturnFlowTests(TestCase):
         self.assertEqual(len(data_all['sales']), 7)
         self.assertFalse(data_all['has_more'])
         self.assertEqual(data_all['remaining_count'], 0)
+
+    def test_pos_sale_bulk_loads_cart_data_and_saves_items(self):
+        tax = ProductTax.objects.create(tenant=self.tenant, tax_rate=5)
+        products_and_batches = [(self.product, self.batch)]
+        for index in range(4):
+            product = Products.objects.create(
+                tenant=self.tenant,
+                product_name=f'Bulk Sale Product {index}',
+                product_hsn_code='3004',
+                conversion_factor=10,
+                product_tax=tax,
+            )
+            batch = StockBatch.objects.create(
+                tenant=self.tenant,
+                product=product,
+                batch_number=f'BULK-{index}',
+                expiry_date=timezone.localdate() + timedelta(days=365),
+                purchase_price=Decimal('100.00'),
+                mrp=Decimal('200.00'),
+                initial_quantity=100,
+                current_quantity=100,
+            )
+            products_and_batches.append((product, batch))
+
+        self.product.product_tax = tax
+        self.product.save(update_fields=['product_tax'])
+        self.batch.current_quantity = 100
+        self.batch.save(update_fields=['current_quantity'])
+
+        data = {
+            'date': timezone.localdate().isoformat(),
+            'patient_name': 'Test Patient',
+            'patient_address': 'Test Address',
+            'doctor_name': '',
+            'payment_mode': 'Cash',
+            'sub_total': 500,
+            'tax_amount': 0,
+            'discount_amount': 0,
+            'total_amount': 500,
+            'items': [
+                {
+                    'product_id': product.id,
+                    'batch_id': batch.id,
+                    'quantity': 1,
+                    'price': 100,
+                }
+                for product, batch in products_and_batches
+            ],
+        }
+        request = self.factory.post('/pos/', json.dumps(data), content_type='application/json')
+        request.tenant = self.tenant
+        request.user = self.user
+
+        with CaptureQueriesContext(connection) as queries:
+            response = POSView().post(request)
+
+        result = json.loads(response.content)
+        self.assertTrue(result['success'], result.get('error'))
+        self.assertEqual(SaleItem.objects.filter(sale_invoice_id=result['invoice_id']).count(), 5)
+        for _, batch in products_and_batches:
+            batch.refresh_from_db()
+            self.assertEqual(batch.current_quantity, 90)
+
+        product_selects = [
+            query for query in queries
+            if query['sql'].lstrip().upper().startswith('SELECT')
+            and f'FROM "{Products._meta.db_table}"' in query['sql']
+        ]
+        batch_selects = [
+            query for query in queries
+            if query['sql'].lstrip().upper().startswith('SELECT')
+            and f'FROM "{StockBatch._meta.db_table}"' in query['sql']
+        ]
+        self.assertEqual(len(product_selects), 1, [query['sql'] for query in product_selects])
+        self.assertEqual(len(batch_selects), 1, [query['sql'] for query in batch_selects])
+
+        invoice_prefix, separator, sequence = result['invoice_number'].rpartition('-')
+        self.assertTrue(separator and sequence.isdigit())
+        self.assertEqual(
+            result['next_invoice_number'],
+            f"{invoice_prefix}-{int(sequence) + 1:0{len(sequence)}d}",
+        )
+
+        edit_data = dict(data)
+        edit_data.update({
+            'invoice_id': result['invoice_id'],
+            'sub_total': 200,
+            'total_amount': 200,
+            'items': [{
+                'product_id': products_and_batches[0][0].id,
+                'batch_id': products_and_batches[0][1].id,
+                'quantity': 2,
+                'price': 100,
+            }],
+        })
+        edit_request = self.factory.post('/pos/', json.dumps(edit_data), content_type='application/json')
+        edit_request.tenant = self.tenant
+        edit_request.user = self.user
+        edit_response = POSView().post(edit_request)
+        edit_result = json.loads(edit_response.content)
+
+        self.assertTrue(edit_result['success'], edit_result.get('error'))
+        self.assertEqual(SaleItem.objects.filter(sale_invoice_id=result['invoice_id']).count(), 1)
+        for index, (_, batch) in enumerate(products_and_batches):
+            batch.refresh_from_db()
+            self.assertEqual(batch.current_quantity, 80 if index == 0 else 100)
+
+
+class AIProductAutoFillTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username='ai-autofill-tester',
+            user_type='tenant_owner',
+            password='secret123',
+        )
+        self.tenant = Tenant.objects.create(
+            name='AI Auto-Fill Tenant',
+            subdomain='aiautofill',
+            pharmacy_name='AI Auto-Fill Pharmacy',
+            address='Test Address',
+            owner=self.user,
+        )
+        self.factory = RequestFactory()
+        self.tax_5 = ProductTax.objects.create(
+            tenant=self.tenant,
+            tax_name='GST 5%',
+            tax_rate=5,
+        )
+
+    def test_ai_twelve_percent_is_normalized_for_medicine_hsn_3004(self):
+        ai_data = {
+            'product_name': 'LYCODoc Plus Capsule',
+            'packing': '15 Capsules / Strip',
+            'conversion_factor': 15,
+            'product_type': 'Capsule',
+            'tax_rate': 12,
+            'schedule': 'General',
+            'content': 'Lycopene + Multivitamins',
+            'company': 'Test Pharma',
+            'hsn_code': '30049099',
+        }
+        ai_response = Mock()
+        ai_response.status_code = 200
+        ai_response.json.return_value = {
+            'candidates': [{
+                'content': {'parts': [{'text': json.dumps(ai_data)}]},
+            }],
+        }
+        request = self.factory.post(
+            '/api/products/ai-autofill/',
+            json.dumps({'product_name': ai_data['product_name']}),
+            content_type='application/json',
+        )
+        request.tenant = self.tenant
+        request.user = self.user
+
+        with patch(
+            'easypharma.utility.purchase_ocr_service.get_gemini_api_keys',
+            return_value=['test-api-key'],
+        ), patch(
+            'easypharma.views.master.requests.post',
+            return_value=ai_response,
+        ):
+            response = AIProductAutoFillAPI().post(request)
+
+        result = json.loads(response.content)
+        self.assertTrue(result['success'], result.get('error'))
+        self.assertEqual(result['data']['tax_id'], self.tax_5.id)
+        self.assertIn('5%', result['data']['tax_name'])
+        self.assertFalse(ProductTax.objects.filter(tenant=self.tenant, tax_rate=12).exists())
+
+
+class ExpiredStockUtilityTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username='expired-stock-tester',
+            user_type='tenant_owner',
+            password='secret123',
+        )
+        self.tenant = Tenant.objects.create(
+            name='Expired Stock Tenant',
+            subdomain='expiredstock',
+            pharmacy_name='Expired Stock Pharmacy',
+            address='Test Address',
+            phone='1234567890',
+            city='Test City',
+            license_number='LIC-EXPIRED-001',
+            owner=self.user,
+        )
+        self.factory = RequestFactory()
+        self.today = timezone.localdate()
+        self.current_month_start = self.today.replace(day=1)
+        self.product = Products.objects.create(
+            tenant=self.tenant,
+            product_name='Expired Medicine',
+            product_hsn_code='3004',
+            conversion_factor=10,
+        )
+
+    def create_batch(self, batch_number, expiry_date, quantity, mrp=Decimal('2000.00')):
+        return StockBatch.objects.create(
+            tenant=self.tenant,
+            product=self.product,
+            batch_number=batch_number,
+            expiry_date=expiry_date,
+            purchase_price=Decimal('1000.00'),
+            mrp=mrp,
+            initial_quantity=quantity,
+            current_quantity=quantity,
+        )
+
+    def prepare_request(self, request):
+        request.user = self.user
+        request.tenant = self.tenant
+        SessionMiddleware(lambda req: None).process_request(request)
+        request.session.save()
+        request._messages = FallbackStorage(request)
+        return request
+
+    def test_expired_list_uses_end_of_month_rule_and_shows_total_mrp_value(self):
+        expired_batch = self.create_batch(
+            'EXPIRED-1',
+            self.current_month_start - timedelta(days=1),
+            20,
+        )
+        self.create_batch('CURRENT-1', self.current_month_start, 5)
+
+        request = self.prepare_request(self.factory.get('/utility/expired-stock/'))
+        response = ExpiredStockView().get(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, expired_batch.batch_number)
+        self.assertNotContains(response, 'CURRENT-1')
+        self.assertContains(response, '4000.00')
+
+    def test_expired_stock_pagination_keeps_total_summary_for_all_pages(self):
+        expiry_date = self.current_month_start - timedelta(days=1)
+        StockBatch.objects.bulk_create([
+            StockBatch(
+                tenant=self.tenant,
+                product=self.product,
+                batch_number=f'PAGE-{index:03d}',
+                expiry_date=expiry_date,
+                purchase_price=Decimal('1000.00'),
+                mrp=Decimal('2000.00'),
+                initial_quantity=1,
+                current_quantity=1,
+            )
+            for index in range(51)
+        ])
+
+        first_page_request = self.prepare_request(self.factory.get('/utility/expired-stock/'))
+        first_page_response = ExpiredStockView().get(first_page_request)
+        self.assertContains(first_page_response, 'PAGE-000')
+        self.assertNotContains(first_page_response, 'PAGE-050')
+        self.assertContains(first_page_response, 'of 51 expired batches')
+        self.assertContains(first_page_response, '10200.00')
+        self.assertContains(first_page_response, '2')
+
+        second_page_request = self.prepare_request(self.factory.get('/utility/expired-stock/?page=2'))
+        second_page_response = ExpiredStockView().get(second_page_request)
+        self.assertContains(second_page_response, 'PAGE-050')
+        self.assertNotContains(second_page_response, 'PAGE-000')
+        self.assertContains(second_page_response, '10200.00')
+
+    def test_remove_one_updates_stock_and_records_discard_history(self):
+        batch = self.create_batch(
+            'EXPIRED-2',
+            self.current_month_start - timedelta(days=1),
+            7,
+        )
+        request = self.prepare_request(self.factory.post('/utility/expired-stock/', {
+            'action': 'remove_one',
+            'batch_id': str(batch.id),
+        }))
+
+        response = ExpiredStockView().post(request)
+
+        self.assertEqual(response.status_code, 302)
+        batch.refresh_from_db()
+        self.assertEqual(batch.current_quantity, 0)
+        self.assertEqual(batch.initial_quantity, 7)
+        discard = StockDiscard.objects.get(tenant=self.tenant, batch_number='EXPIRED-2')
+        self.assertEqual(discard.quantity, 7)
+        self.assertIn('Expired stock', discard.remarks)
+
+    def test_remove_one_rejects_batch_expiring_this_month(self):
+        batch = self.create_batch('CURRENT-EXPIRY', self.current_month_start, 5)
+        request = self.prepare_request(self.factory.post('/utility/expired-stock/', {
+            'action': 'remove_one',
+            'batch_id': str(batch.id),
+        }))
+
+        response = ExpiredStockView().post(request)
+
+        self.assertEqual(response.status_code, 302)
+        batch.refresh_from_db()
+        self.assertEqual(batch.current_quantity, 5)
+        self.assertFalse(StockDiscard.objects.filter(batch_number='CURRENT-EXPIRY').exists())
+
+    def test_clear_all_only_removes_expired_batches_with_stock(self):
+        expired_one = self.create_batch(
+            'EXPIRED-3',
+            self.current_month_start - timedelta(days=1),
+            5,
+        )
+        expired_two = self.create_batch(
+            'EXPIRED-4',
+            self.current_month_start - timedelta(days=30),
+            3,
+        )
+        current_batch = self.create_batch('CURRENT-2', self.current_month_start, 10)
+        request = self.prepare_request(self.factory.post('/utility/expired-stock/', {
+            'action': 'clear_all',
+        }))
+
+        response = ExpiredStockView().post(request)
+
+        self.assertEqual(response.status_code, 302)
+        expired_one.refresh_from_db()
+        expired_two.refresh_from_db()
+        current_batch.refresh_from_db()
+        self.assertEqual(expired_one.current_quantity, 0)
+        self.assertEqual(expired_two.current_quantity, 0)
+        self.assertEqual(current_batch.current_quantity, 10)
+        self.assertEqual(
+            set(StockDiscard.objects.filter(tenant=self.tenant).values_list('batch_number', flat=True)),
+            {'EXPIRED-3', 'EXPIRED-4'},
+        )
+
+    def test_stock_mismatch_audit_accounts_for_discarded_units(self):
+        opening = OpeningStock.objects.create(
+            tenant=self.tenant,
+            voucher_number='OS-EXPIRED-001',
+            opening_stock_date=self.today,
+        )
+        batch_number = 'EXPIRED-5'
+        OpeningStockItem.objects.create(
+            tenant=self.tenant,
+            opening_stock=opening,
+            product=self.product,
+            batch_number=batch_number,
+            expiry_date=self.current_month_start - timedelta(days=1),
+            quantity=10,
+            purchase_price=Decimal('100.00'),
+            mrp=Decimal('200.00'),
+            total_amount=Decimal('1000.00'),
+        )
+        batch = StockBatch.objects.get(tenant=self.tenant, product=self.product, batch_number=batch_number)
+        batch.current_quantity = 4
+        batch.save(update_fields=['current_quantity'])
+        StockDiscard.objects.create(
+            tenant=self.tenant,
+            product=self.product,
+            batch_number=batch_number,
+            quantity=6,
+            remarks='Expired stock removed from Utility',
+        )
+
+        self.assertEqual(StockMismatchView()._get_mismatches(self.tenant), [])

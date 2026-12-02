@@ -601,9 +601,9 @@
                         <div class="flex-grow-1">
                             <div class="fw-bold mb-1" style="font-size: 0.95rem;">
                                 {% if 'error' in message.tags or 'danger' in message.tags %}
-                                    Entry Save Nahi Ho Saki
+                                    Entry failed
                                 {% elif 'success' in message.tags %}
-                                    Safalta Purvak Ho Gaya
+                                    Completed successfully
                                 {% else %}
                                     Notice
                                 {% endif %}
@@ -626,12 +626,32 @@
         });
     });
 
-    window.showToast = function(title, message, type = 'danger') {
+    window.showToast = function(title, message, type) {
         const container = document.getElementById('globalToastContainer');
         if (!container) return;
+
+        const toastTypes = ['danger', 'error', 'success', 'warning', 'info'];
+        if (arguments.length === 1) {
+            message = title;
+            title = '';
+            type = 'success';
+        } else if (arguments.length === 2 && toastTypes.includes(String(message).toLowerCase())) {
+            type = String(message).toLowerCase();
+            message = title;
+            title = '';
+        } else if (!type) {
+            type = 'danger';
+        }
+
+        title = title == null ? '' : String(title);
+        message = message == null ? '' : String(message);
+
         const toastDiv = document.createElement('div');
-        const bgClass = (type === 'danger' || type === 'error') ? 'bg-danger' : (type === 'success' ? 'bg-success' : 'bg-warning text-dark');
-        const iconClass = (type === 'danger' || type === 'error') ? 'fa-exclamation-triangle' : (type === 'success' ? 'fa-check-circle' : 'fa-exclamation-circle');
+        const isError = type === 'danger' || type === 'error';
+        const isWarning = type === 'warning';
+        const isSuccess = type === 'success';
+        const bgClass = isError ? 'bg-danger' : (isSuccess ? 'bg-success' : (isWarning ? 'bg-warning text-dark' : 'bg-primary'));
+        const iconClass = isError ? 'fa-exclamation-triangle' : (isSuccess ? 'fa-check-circle' : (isWarning ? 'fa-exclamation-circle' : 'fa-info-circle'));
         const isDark = type !== 'warning';
         
         toastDiv.className = `toast align-items-center border-0 shadow-lg mb-2 text-white ${bgClass}`;
@@ -648,8 +668,8 @@
                     <i class="fas ${iconClass}"></i>
                 </div>
                 <div class="flex-grow-1">
-                    <div class="fw-bold mb-1" style="font-size: 0.95rem;">${title}</div>
-                    <div class="small opacity-95" style="line-height: 1.4;">${message}</div>
+                    ${title ? `<div class="fw-bold mb-1" style="font-size: 0.95rem;">${title}</div>` : ''}
+                    ${message ? `<div class="small opacity-95" style="line-height: 1.4;">${message}</div>` : ''}
                 </div>
                 <button type="button" class="btn-close ${isDark ? 'btn-close-white' : ''} ms-2 m-auto" data-bs-dismiss="toast" aria-label="Close"></button>
             </div>

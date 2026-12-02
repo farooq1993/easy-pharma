@@ -8,7 +8,7 @@ from django.http import JsonResponse, FileResponse, Http404, HttpResponse
 from django.contrib import messages
 from django.views.decorators.csrf import csrf_exempt
 from django.conf import settings
-from easypharma.models.stock import StockBatch
+from easypharma.models.stock import StockBatch, StockDiscard
 from easypharma.models.print_setup import PrintSetup
 from easypharma.models.general_setup import GeneralSetup
 from datetime import date, timedelta
@@ -424,6 +424,9 @@ class StockMismatchView(LoginRequiredMixin, View):
         except Exception:
             expiry_dict = {}
 
+        discard_qs = StockDiscard.objects.filter(tenant=tenant).values('product_id', 'batch_number').annotate(total=Sum('quantity'))
+        discard_dict = {(item['product_id'], item['batch_number']): item['total'] for item in discard_qs}
+
         mismatches = []
         for batch in batches:
             key = (batch.product_id, batch.batch_number)
@@ -439,8 +442,9 @@ class StockMismatchView(LoginRequiredMixin, View):
             if sale_type == 'strip':
                 total_returns *= cf
             total_expiry = (expiry_dict.get(key, 0) or 0) * cf
+            total_discard = discard_dict.get(key, 0) or 0
 
-            expected_quantity = total_opening + total_purchase - total_sale + total_returns - total_expiry
+            expected_quantity = total_opening + total_purchase - total_sale + total_returns - total_expiry - total_discard
 
             if expected_quantity != batch.current_quantity:
                 diff = expected_quantity - batch.current_quantity
@@ -459,6 +463,7 @@ class StockMismatchView(LoginRequiredMixin, View):
                     'sale': total_sale,
                     'returns': total_returns,
                     'expiry': total_expiry,
+                    'discard': total_discard,
                     'diff': diff,
                     'diff_formatted': f"+{diff}" if diff > 0 else f"{diff}",
                 })
@@ -632,3 +637,180 @@ class StockMismatchView(LoginRequiredMixin, View):
                 return redirect('stock_mismatch')
 
         return JsonResponse({'success': False, 'error': 'Unknown action'}, status=400)
+
+
+class ExpiredStockView(LoginRequiredMixin, View):
+    template_name = 'utility/expired_stock.html'
+
+    @staticmethod
+    def _has_utility_access(user):
+        return (
+            user.is_superuser
+            or getattr(user, 'user_type', None) in ('admin', 'tenant_owner')
+            or getattr(user, 'can_access_utility', False)
+        )
+
+    @staticmethod
+    def _expiry_cutoff(today):
+        return today.replace(day=1)
+
+    def _expired_batches(self, tenant, today=None):
+        from django.utils import timezone
+
+        if today is None:
+            today = timezone.localdate()
+        cutoff = self._expiry_cutoff(today)
+        return StockBatch.objects.filter(
+            tenant=tenant,
+            expiry_date__lt=cutoff,
+            current_quantity__gt=0,
+        ).select_related('product').order_by('expiry_date', 'product__product_name', 'batch_number')
+
+    def _invalidate_stock_caches(self, tenant_id, product_ids):
+        from easypharma.views.reports import invalidate_product_history_cache, invalidate_stock_cache
+        from easypharma.views.sales import invalidate_pos_cache
+
+        invalidate_pos_cache(tenant_id)
+        invalidate_stock_cache(tenant_id)
+        for product_id in product_ids:
+            invalidate_product_history_cache(tenant_id, product_id)
+
+    def get(self, request):
+        if not self._has_utility_access(request.user):
+            messages.error(request, "Access denied. You do not have permission to access Utility settings.")
+            return redirect('home')
+
+        from decimal import Decimal
+        from django.core.paginator import Paginator
+        from django.db.models import Case, DecimalField, ExpressionWrapper, F, IntegerField, Sum, Value, When
+
+        expired_batches = self._expired_batches(request.tenant)
+        conversion_factor_expression = Case(
+            When(product__conversion_factor__gt=0, then=F('product__conversion_factor')),
+            default=Value(1),
+            output_field=IntegerField(),
+        )
+        totals = expired_batches.aggregate(
+            total_quantity=Sum('current_quantity'),
+            total_mrp_value=Sum(ExpressionWrapper(
+                F('current_quantity') * (F('mrp') / conversion_factor_expression),
+                output_field=DecimalField(max_digits=24, decimal_places=2),
+            )),
+        )
+        paginator = Paginator(expired_batches, 50)
+        page_obj = paginator.get_page(request.GET.get('page'))
+        batches = list(page_obj.object_list)
+        for batch in batches:
+            conversion_factor = batch.product.conversion_factor or 1
+            batch.mrp_per_unit = (batch.mrp or Decimal('0.00')) / conversion_factor
+            batch.total_mrp_value = batch.mrp_per_unit * batch.current_quantity
+
+        page_numbers = range(
+            max(1, page_obj.number - 2),
+            min(page_obj.paginator.num_pages, page_obj.number + 2) + 1,
+        )
+        first_visible_page = page_numbers[0]
+        last_visible_page = page_numbers[-1]
+
+        return render(request, self.template_name, {
+            'batches': batches,
+            'batch_count': paginator.count,
+            'total_quantity': totals['total_quantity'] or 0,
+            'total_mrp_value': totals['total_mrp_value'] or Decimal('0.00'),
+            'page_obj': page_obj,
+            'page_numbers': page_numbers,
+            'show_first_page': first_visible_page > 1,
+            'show_first_ellipsis': first_visible_page > 2,
+            'show_last_page': last_visible_page < page_obj.paginator.num_pages,
+            'show_last_ellipsis': last_visible_page < page_obj.paginator.num_pages - 1,
+        })
+
+    def post(self, request):
+        if not self._has_utility_access(request.user):
+            messages.error(request, "Access denied. You do not have permission to access Utility settings.")
+            return redirect('home')
+
+        from django.db import transaction
+        from django.utils import timezone
+        from easypharma.models.stock import StockDiscard
+
+        action = request.POST.get('action')
+        today = timezone.localdate()
+        cutoff = self._expiry_cutoff(today)
+
+        if action == 'clear_all':
+            with transaction.atomic():
+                batches = list(self._expired_batches(request.tenant, today).select_for_update())
+                if not batches:
+                    messages.info(request, "There are no expired batches with stock to remove.")
+                    return redirect('expired_stock')
+
+                StockDiscard.objects.bulk_create([
+                    StockDiscard(
+                        tenant=request.tenant,
+                        product=batch.product,
+                        batch_number=batch.batch_number,
+                        quantity=batch.current_quantity,
+                        discard_date=today,
+                        remarks="Expired stock removed from Utility",
+                    )
+                    for batch in batches
+                ])
+                StockBatch.objects.filter(
+                    tenant=request.tenant,
+                    id__in=[batch.id for batch in batches],
+                    current_quantity__gt=0,
+                ).update(current_quantity=0, updated_at=timezone.now())
+
+            self._invalidate_stock_caches(
+                request.tenant.id,
+                {batch.product_id for batch in batches},
+            )
+            messages.success(
+                request,
+                f"Removed {len(batches)} expired batch(es) ({sum(batch.current_quantity for batch in batches)} units) from stock. Discard history was recorded.",
+            )
+            return redirect('expired_stock')
+
+        if action == 'remove_one':
+            batch_id = request.POST.get('batch_id')
+            if not batch_id or not batch_id.isdigit():
+                messages.error(request, "A valid batch is required.")
+                return redirect('expired_stock')
+
+            with transaction.atomic():
+                batch = StockBatch.objects.select_for_update().select_related('product').filter(
+                    id=batch_id,
+                    tenant=request.tenant,
+                ).first()
+                if batch is None:
+                    messages.error(request, "Expired batch not found.")
+                    return redirect('expired_stock')
+                if batch.expiry_date >= cutoff:
+                    messages.error(request, "This batch has not expired yet.")
+                    return redirect('expired_stock')
+                if batch.current_quantity <= 0:
+                    messages.error(request, "This batch has no stock to remove.")
+                    return redirect('expired_stock')
+
+                removed_quantity = batch.current_quantity
+                StockDiscard.objects.create(
+                    tenant=request.tenant,
+                    product=batch.product,
+                    batch_number=batch.batch_number,
+                    quantity=removed_quantity,
+                    discard_date=today,
+                    remarks="Expired stock removed from Utility",
+                )
+                batch.current_quantity = 0
+                batch.save(update_fields=['current_quantity', 'updated_at'])
+
+            self._invalidate_stock_caches(request.tenant.id, {batch.product_id})
+            messages.success(
+                request,
+                f"Removed {batch.product.product_name} (Batch {batch.batch_number}) from stock. Discard history was recorded.",
+            )
+            return redirect('expired_stock')
+
+        messages.error(request, "Unknown expired stock action.")
+        return redirect('expired_stock')

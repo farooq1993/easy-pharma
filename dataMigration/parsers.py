@@ -192,6 +192,29 @@ def parse_expiry_date(date_str):
     return None
 
 
+def is_expiry_date_expired(expiry_value, today=None):
+    """Return True if expiry_value ('YYYY-MM-DD' or date) is past its expiry month."""
+    if not expiry_value:
+        return False
+    if isinstance(expiry_value, datetime):
+        exp_date = expiry_value.date()
+    elif hasattr(expiry_value, 'year') and hasattr(expiry_value, 'month') and hasattr(expiry_value, 'day'):
+        exp_date = expiry_value
+    else:
+        try:
+            exp_date = datetime.strptime(str(expiry_value).strip(), '%Y-%m-%d').date()
+        except ValueError:
+            return False
+
+    from django.utils import timezone
+    ref_today = today or timezone.now().date()
+    if exp_date.month == 12:
+        next_month_start = exp_date.replace(year=exp_date.year + 1, month=1, day=1)
+    else:
+        next_month_start = exp_date.replace(month=exp_date.month + 1, day=1)
+    return ref_today >= next_month_start
+
+
 def extract_conversion_and_type(packing_str, name_str=""):
     packing = clean_value(packing_str).upper()
     name = clean_value(name_str).upper()

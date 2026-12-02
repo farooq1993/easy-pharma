@@ -9,6 +9,7 @@ Signal handlers for:
 from django.db.models.signals import post_save, post_delete
 from django.contrib.auth.signals import user_logged_in, user_logged_out
 from django.dispatch import receiver
+from django.db import transaction
 import logging
 
 logger = logging.getLogger('easypharma.signals')
@@ -17,12 +18,17 @@ logger = logging.getLogger('easypharma.signals')
 # ── Sale Invoice — daily sale cache invalidate ────────────────────────────────
 def _invalidate_on_sale(instance, **kwargs):
     """Har sale save/delete pe daily sale cache clear karo."""
-    try:
-        from easypharma.views.reports import invalidate_daily_sale_cache
-        date_str = str(instance.created_at.date()) if instance.created_at else None
-        invalidate_daily_sale_cache(instance.tenant_id, date_str=date_str)
-    except Exception as e:
-        logger.warning('Cache invalidation failed (sale): %s', e)
+    tenant_id = instance.tenant_id
+    date_str = str(instance.created_at.date()) if instance.created_at else None
+
+    def invalidate():
+        try:
+            from easypharma.views.reports import invalidate_daily_sale_cache
+            invalidate_daily_sale_cache(tenant_id, date_str=date_str)
+        except Exception as e:
+            logger.warning('Cache invalidation failed (sale): %s', e)
+
+    transaction.on_commit(invalidate)
 
 
 # ── Purchase Invoice — stock cache invalidate ─────────────────────────────────

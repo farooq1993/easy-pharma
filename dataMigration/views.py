@@ -10,6 +10,7 @@ from django.http import JsonResponse
 from django.contrib import messages
 from django.db import transaction, connection
 from django.core.cache import cache
+from django.utils import timezone
 import os
 
 logger = logging.getLogger('easypharma')
@@ -39,6 +40,7 @@ from dataMigration.parsers import (
     parse_suppliers_from_rows_multiline,
     is_multiline_supplier_layout,
     parse_stock_batches,
+    is_expiry_date_expired,
     parse_product_master_text,
     parse_products_fast,
     parse_product_seed_csv,
@@ -162,6 +164,7 @@ class MigrationDashboardView(LoginRequiredMixin, OrganizationRequiredMixin, Temp
 def _batch_enrich(parsed_data, import_type, tenant):
 
     PREVIEW_LIMIT = 100
+    expired_count = 0
 
     # =====================================================
     # COMPANY
@@ -447,7 +450,14 @@ def _batch_enrich(parsed_data, import_type, tenant):
             )
         }
 
+        today = timezone.now().date()
+
         for item in parsed_data:
+
+            is_expired = is_expiry_date_expired(item.get('expiry_date'), today=today)
+            item['is_expired'] = is_expired
+            if is_expired:
+                expired_count += 1
 
             pname = item['product_name'].upper()
 
@@ -488,12 +498,13 @@ def _batch_enrich(parsed_data, import_type, tenant):
 
     preview_data = parsed_data[:PREVIEW_LIMIT]
 
-    print(f"[ENRICH DONE] warnings={warnings}", flush=True)
+    print(f"[ENRICH DONE] warnings={warnings}, expired={expired_count}", flush=True)
 
     return preview_data, {
         'total': len(parsed_data),
         'preview_count': len(preview_data),
         'warnings': warnings,
+        'expired_count': expired_count,
         'is_truncated': len(parsed_data) > PREVIEW_LIMIT,
     }
 
@@ -994,6 +1005,7 @@ class MigrationParseView(LoginRequiredMixin, OrganizationRequiredMixin, View):
             total = qs.count()
             preview = [r.data for r in qs[:100]]
             warnings = qs.filter(data__import_status__icontains='Exists').count()
+            expired_count = qs.filter(data__is_expired=True).count()
 
             return JsonResponse({
                 'success': True,
@@ -1004,6 +1016,7 @@ class MigrationParseView(LoginRequiredMixin, OrganizationRequiredMixin, View):
                     'total': total,
                     'preview_count': len(preview),
                     'warnings': warnings,
+                    'expired_count': expired_count,
                     'is_truncated': total > 100,
                 },
                 'total_records': total,
@@ -1197,6 +1210,24 @@ class MigrationImportView(LoginRequiredMixin, OrganizationRequiredMixin, View):
                 })
 
         # ==================== Continue with normal flow ====================
+        exclude_expired = request.POST.get('exclude_expired') == 'true'
+        if import_type == 'stock' and exclude_expired and parsed_data:
+            today = timezone.now().date()
+            before_count = len(parsed_data)
+            parsed_data = [
+                item for item in parsed_data
+                if not is_expiry_date_expired(item.get('expiry_date'), today=today)
+            ]
+            print(
+                f"[IMPORT] Excluded {before_count - len(parsed_data)} expired stock items; remaining={len(parsed_data)}",
+                flush=True
+            )
+            if not parsed_data:
+                return JsonResponse({
+                    'success': False,
+                    'error': 'All parsed stock items are expired. Nothing left to import.'
+                })
+
         try:
             log_entry = MigrationLog.objects.create(
                 tenant=tenant,

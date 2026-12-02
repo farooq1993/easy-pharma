@@ -1255,7 +1255,7 @@ window.onQuickProductSavedOCR = function(onlineProd) {
     const countEl = document.getElementById('ocrItemCount');
     if (countEl) countEl.textContent = _ocrParsedItems.length;
 
-    showToast(`"${newItem.name}" bill item list me add ho gaya! ✓`, 'success');
+    showToast(`"${newItem.name}" added to the purchase items.`, 'success');
 };
 
 async function _ocrRecheckMissingProducts() {

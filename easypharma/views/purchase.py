@@ -51,7 +51,9 @@ class PurchaseEntryView(LoginRequiredMixin,View):
             try:
                 invoice = PurchaseInvoice.objects.select_related('supplier').get(id=invoice_id, tenant=request.tenant)
                 items = []
-                for item in invoice.items.select_related('product', 'product__product_schedule').all():
+                for item in invoice.items.select_related(
+                    'product', 'product__product_schedule', 'product__product_type'
+                ).all():
                     items.append({
                         'product_id': item.product.id,
                         'name': item.product.product_name,
@@ -67,7 +69,8 @@ class PurchaseEntryView(LoginRequiredMixin,View):
                         'mrp': float(item.mrp),
                         'sale_price': float(item.sale_price),
                         'total': float(item.total_amount),
-                        'schedule_name': item.product.product_schedule.schedule_name if item.product.product_schedule else ''
+                        'schedule_name': item.product.product_schedule.schedule_name if item.product.product_schedule else '',
+                        'product_type_name': item.product.product_type.name if item.product.product_type else ''
                     })
                 edit_data = {
                     'id': invoice.id,

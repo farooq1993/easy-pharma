@@ -656,10 +656,9 @@ async function addItem() {
 
     if (!batch) { showToast('Batch number required', 'error'); return; }
 
-    const schedName = selectedProduct && selectedProduct.schedule_name ? selectedProduct.schedule_name.toUpperCase().trim() : '';
-    const isExpiryExempt = schedName === 'AYURVEDIC' || schedName === 'GENERAL';
+    const expiryExempt = isExpiryExemptProduct(selectedProduct);
     if (!expiry) {
-        if (isExpiryExempt) {
+        if (expiryExempt) {
             expiry = '2099-12';
         } else {
             showToast('Expiry required', 'error');
@@ -688,6 +687,7 @@ async function addItem() {
         product_id: selectedProduct.id, 
         name: selectedProduct.name, 
         packing: selectedProduct.packing || '',
+        product_type_name: selectedProduct.product_type_name || '',
         schedule_name: selectedProduct.schedule_name || '',
         batch_number: batch, 
         expiry_date: expiry + "-01", 
@@ -735,6 +735,7 @@ function resetAddForm() {
     document.getElementById('itemMrp').value = '';
     document.getElementById('productInfo').style.display = 'none';
     document.getElementById('unitPreview').innerHTML = '';
+    updateExpiryRequirement(null);
     selectedProduct = null;
     document.getElementById('productSearch').value = '';
     document.getElementById('itemTax').value = '0';
@@ -795,6 +796,18 @@ function removeItem(index) {
     showToast('Item removed');
 }
 window.removeItem = removeItem;
+
+function isExpiryExemptProduct(product) {
+    const typeName = String(product?.product_type_name || product?.type_name || '').trim().toUpperCase();
+    const scheduleName = String(product?.schedule_name || '').trim().toUpperCase();
+    return ['GENERAL', 'SURGICAL', 'AYURVEDIC'].includes(typeName) ||
+        ['GENERAL', 'AYURVEDIC'].includes(scheduleName);
+}
+
+function updateExpiryRequirement(product) {
+    const requiredMark = document.getElementById('expiryRequiredMark');
+    if (requiredMark) requiredMark.classList.toggle('d-none', isExpiryExemptProduct(product));
+}
 
 /**
  * ══════════════════════════════════════════════════════════════════════
@@ -1111,7 +1124,7 @@ window.clearPurchaseDraftAndReset = function() {
     if (document.getElementById('summaryDiscount')) document.getElementById('summaryDiscount').value = '0';
     if (document.getElementById('summaryDiscountPerc')) document.getElementById('summaryDiscountPerc').value = '0';
     renderTable();
-    showToast('Draft cleared', 'error');
+    showToast('Draft cleared', 'success');
 };
 
 /**
@@ -1515,15 +1528,14 @@ function saveEditItem() {
 
     if (!batch) { showToast('Batch number required', 'error'); return; }
     
-    const schedName = item && item.schedule_name ? item.schedule_name.toUpperCase().trim() : '';
-    const isExpiryExempt = schedName === 'AYURVEDIC' || schedName === 'GENERAL';
-    if ((!em || !ey || ey.length < 4) && !isExpiryExempt) { showToast('Valid expiry required', 'error'); return; }
+    const expiryExempt = isExpiryExemptProduct(item);
+    if ((!em || !ey || ey.length < 4) && !expiryExempt) { showToast('Valid expiry required', 'error'); return; }
     if (isNaN(qty) || qty <= 0) { showToast('Valid quantity required', 'error'); return; }
     if (isNaN(price) || price <= 0) { showToast('Valid cost price required', 'error'); return; }
 
     let expiry_date = '';
     if (!em || !ey) {
-        expiry_date = isExpiryExempt ? '2099-12-01' : '';
+        expiry_date = expiryExempt ? '2099-12-01' : '';
         if (!expiry_date) { showToast('Valid expiry required', 'error'); return; }
     } else {
         expiry_date = `${ey}-${em}-01`;
@@ -1590,6 +1602,7 @@ function openEditProductModal() {
 window.openEditProductModal = openEditProductModal;
 
 function renderSelectedProductBanner(p) {
+    updateExpiryRequirement(p);
     const infoContainer = document.getElementById('productInfo');
     if (!infoContainer) return;
     if (!p) {
@@ -1597,7 +1610,8 @@ function renderSelectedProductBanner(p) {
         infoContainer.innerHTML = '';
         return;
     }
-    const isAyurvedic = p.schedule_name && p.schedule_name.toUpperCase().trim() === 'AYURVEDIC';
+    const isAyurvedic = String(p.product_type_name || '').trim().toUpperCase() === 'AYURVEDIC' ||
+        String(p.schedule_name || '').trim().toUpperCase() === 'AYURVEDIC';
     const ayurBadge = isAyurvedic ? '<span class="badge bg-warning text-dark ms-1"><i class="fas fa-leaf me-1"></i>Ayurvedic</span>' : '';
 
     infoContainer.innerHTML = `
@@ -1864,6 +1878,10 @@ window.saveQuickProduct = async function(isOcrMode) {
     const packing = document.getElementById('quickPacking').value.trim() || '1';
     const conv = parseInt(document.getElementById('quickConv').value) || 1;
     const type_id = document.getElementById('quickType').value || null;
+    const typeSelect = document.getElementById('quickType');
+    const productTypeName = type_id && typeSelect.selectedIndex >= 0
+        ? typeSelect.options[typeSelect.selectedIndex].text
+        : '';
     const tax_id = document.getElementById('quickTax').value || null;
     const schedule_id = document.getElementById('quickSchedule').value || null;
     const company_id = document.getElementById('quickCompany').value || null;
@@ -1894,6 +1912,7 @@ window.saveQuickProduct = async function(isOcrMode) {
         packing: packing,
         conversion_factor: conv,
         type_id: type_id,
+        type_name: productTypeName,
         tax_id: tax_id,
         schedule_id: schedule_id,
         company_id: company_id,
@@ -1958,6 +1977,7 @@ window.saveQuickProduct = async function(isOcrMode) {
             packing: packing,
             product_packing: packing,
             conversion_factor: conv,
+            product_type_name: productTypeName,
             tax_rate: taxRate,
             tax_id: tax_id,
             schedule_id: schedule_id,
@@ -2023,6 +2043,7 @@ window.saveQuickProduct = async function(isOcrMode) {
                 packing: packing,
                 product_packing: packing,
                 conversion_factor: conv,
+                product_type_name: res.product_type_name || productTypeName,
                 tax_rate: res.tax_rate !== undefined && res.tax_rate !== null ? parseFloat(res.tax_rate) : taxRate,
                 tax_id: tax_id,
                 schedule_id: schedule_id,
@@ -2335,7 +2356,7 @@ document.addEventListener('DOMContentLoaded', function() {
     // Product search results rendering
     function renderPurchaseSearchResults(data) {
         searchResultsDiv.innerHTML = '';
-        searchSelectedIndex = -1;
+        searchSelectedIndex = data.length > 0 ? 0 : -1;
         if (data.length === 0) {
             searchResultsDiv.innerHTML = `<div class="search-item p-3 text-muted text-center"><i class="fas fa-search me-1"></i> No matching medicines found</div>`;
         } else {
@@ -2376,6 +2397,7 @@ document.addEventListener('DOMContentLoaded', function() {
         }
         searchResultsDiv.classList.add('open');
         searchResultsDiv.style.display = 'block';
+        if (searchSelectedIndex >= 0) updateSearchSelection();
     }
 
     // In-memory Master Products Store for 0ms Instant Offline & Online Search
@@ -2721,10 +2743,9 @@ document.addEventListener('DOMContentLoaded', function() {
             if (id === 'itemExpiryInput') {
                 e.preventDefault();
                 const inputEl = document.getElementById('itemExpiryInput');
-                const schedName = selectedProduct && selectedProduct.schedule_name ? selectedProduct.schedule_name.toUpperCase().trim() : '';
-                const isExpiryExempt = schedName === 'AYURVEDIC' || schedName === 'GENERAL';
+                const expiryExempt = isExpiryExemptProduct(selectedProduct);
 
-                if (isExpiryExempt && (!inputEl.value.trim() || !ExpiryDateHelper.parse(inputEl.value))) {
+                if (expiryExempt && (!inputEl.value.trim() || !ExpiryDateHelper.parse(inputEl.value))) {
                     inputEl.classList.remove('is-invalid');
                     syncExpiryHidden();
                     const qtyEl = document.getElementById('itemQty');

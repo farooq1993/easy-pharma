@@ -219,17 +219,32 @@ class POSView(LoginRequiredMixin,View):
                             'success': False,
                             'error': f'Financial Year for invoice date {invoice.created_at.strftime("%d-%b-%Y")} is LOCKED (Frozen). Edits not allowed.'
                         })
-                    for old_item in invoice.items.all():
-                        batch = StockBatch.objects.filter(
-                            tenant=request.tenant,
-                            product=old_item.product,
-                            batch_number=old_item.batch_number
-                        ).first()
+                    old_items = list(invoice.items.select_related('product').all())
+                    old_product_ids = {item.product_id for item in old_items}
+                    old_batch_numbers = {item.batch_number for item in old_items if item.batch_number is not None}
+                    old_batches = StockBatch.objects.select_for_update().filter(
+                        tenant=request.tenant,
+                        product_id__in=old_product_ids,
+                        batch_number__in=old_batch_numbers,
+                    )
+                    old_batch_map = {
+                        (batch.product_id, batch.batch_number): batch
+                        for batch in old_batches
+                    }
+                    for old_item in old_items:
+                        batch = old_batch_map.get((old_item.product_id, old_item.batch_number))
                         if batch:
                             cf = old_item.product.conversion_factor or 1
                             qty_to_restore = old_item.quantity * cf if sale_type == 'strip' else old_item.quantity
                             batch.current_quantity += qty_to_restore
-                            batch.save()
+                    if old_batch_map:
+                        updated_at = timezone.now()
+                        for batch in old_batch_map.values():
+                            batch.updated_at = updated_at
+                        StockBatch.objects.bulk_update(
+                            old_batch_map.values(),
+                            ['current_quantity', 'updated_at'],
+                        )
                     invoice.items.all().delete()
                     from easypharma.models.accounting import CustomerLedger
                     CustomerLedger.objects.filter(tenant=request.tenant, reference_number=invoice.invoice_number).delete()
@@ -317,39 +332,91 @@ class POSView(LoginRequiredMixin,View):
                 gross_amount = float(data.get('sub_total') or 0.0) + float(data.get('tax_amount') or 0.0) + discount_amount
                 discount_ratio = (gross_amount - discount_amount) / gross_amount if gross_amount > 0 else 1.0
 
-                # Create Sale Items & Deduct Stock
-                for item in data.get('items', []):
-                    product = Products.objects.get(id=item['product_id'], tenant=request.tenant)
-                    
-                    # Deduct from SPECIFIC batch selected in POS
+                # Fetch products, tax rates, and selected batches in batches instead of
+                # issuing several database queries for every cart row.
+                items_data = data.get('items', [])
+                product_ids = {int(item['product_id']) for item in items_data}
+                explicit_batch_ids = {
+                    int(item['batch_id'])
+                    for item in items_data
+                    if item.get('batch_id')
+                }
+                fallback_product_ids = {
+                    int(item['product_id'])
+                    for item in items_data
+                    if not item.get('batch_id')
+                }
+
+                products_by_id = {
+                    product.id: product
+                    for product in Products.objects.filter(
+                        tenant=request.tenant,
+                        id__in=product_ids,
+                    ).select_related('product_tax')
+                }
+                batches_by_id = {
+                    batch.id: batch
+                    for batch in StockBatch.objects.select_for_update().filter(
+                        tenant=request.tenant,
+                        id__in=explicit_batch_ids,
+                    )
+                }
+                fallback_batches_by_product = {}
+                if fallback_product_ids:
+                    fallback_batches = StockBatch.objects.select_for_update().filter(
+                        tenant=request.tenant,
+                        product_id__in=fallback_product_ids,
+                        current_quantity__gt=0,
+                    ).order_by('product_id', 'expiry_date', 'id')
+                    for fallback_batch in fallback_batches:
+                        batch = batches_by_id.setdefault(fallback_batch.id, fallback_batch)
+                        fallback_batches_by_product.setdefault(batch.product_id, []).append(batch)
+
+                remaining_by_batch_id = {
+                    batch.id: batch.current_quantity
+                    for batch in batches_by_id.values()
+                }
+                sale_items = []
+                changed_batches = {}
+
+                for item in items_data:
+                    product = products_by_id.get(int(item['product_id']))
+                    if product is None:
+                        raise Products.DoesNotExist(f"Product {item['product_id']} not found")
+
                     batch_id = item.get('batch_id')
                     if batch_id:
-                        batch = StockBatch.objects.get(id=batch_id, tenant=request.tenant)
+                        batch = batches_by_id.get(int(batch_id))
+                        if batch is None:
+                            raise StockBatch.DoesNotExist(f"Batch {batch_id} not found")
+                        if batch.product_id != product.id:
+                            raise ValueError("Selected batch does not belong to the selected product")
                     else:
-                        # Fallback to FIFO if no batch_id (should not happen with new UI)
-                        batch = StockBatch.objects.filter(
-                            tenant=request.tenant, 
-                            product=product,
-                            current_quantity__gt=0
-                        ).order_by('expiry_date').first()
-                    
+                        batch = next(
+                            (
+                                candidate
+                                for candidate in fallback_batches_by_product.get(product.id, [])
+                                if remaining_by_batch_id[candidate.id] > 0
+                            ),
+                            None,
+                        )
+
                     if not batch:
                         raise Exception(f"No stock available for {product.product_name}")
-                    
-                    # Calculate tax from product master
+
                     tax_rate = product.product_tax.tax_rate if product.product_tax else 0
                     quantity = item['quantity']
-                    
-                    # Calculate base price (since MRP is tax-inclusive)
                     unit_price = item['price']
                     original_base_price = unit_price / (1 + tax_rate / 100) if tax_rate > 0 else unit_price
                     original_tax_per_unit = unit_price - original_base_price
-                    
-                    # Apply discount ratio to get actual discounted values
                     actual_tax_amount = original_tax_per_unit * quantity * discount_ratio
                     actual_item_total = (unit_price * quantity) * discount_ratio
-                    
-                    SaleItem.objects.create(
+                    qty_to_deduct = quantity * product.conversion_factor if sale_type == 'strip' else quantity
+
+                    if remaining_by_batch_id[batch.id] < qty_to_deduct:
+                        raise Exception(f"Insufficient stock for {product.product_name}")
+
+                    sale_items.append(SaleItem(
                         tenant=request.tenant,
                         sale_invoice=invoice,
                         product=product,
@@ -359,24 +426,37 @@ class POSView(LoginRequiredMixin,View):
                         unit_price=unit_price,
                         tax_percentage=tax_rate,
                         tax_amount=actual_tax_amount,
-                        total_amount=actual_item_total
+                        total_amount=actual_item_total,
+                    ))
+                    remaining_by_batch_id[batch.id] -= qty_to_deduct
+                    batch.current_quantity = remaining_by_batch_id[batch.id]
+                    changed_batches[batch.id] = batch
+
+                if sale_items:
+                    SaleItem.objects.bulk_create(sale_items)
+                if changed_batches:
+                    updated_at = timezone.now()
+                    for batch in changed_batches.values():
+                        batch.updated_at = updated_at
+                    StockBatch.objects.bulk_update(
+                        changed_batches.values(),
+                        ['current_quantity', 'updated_at'],
                     )
-                    
-                    # Update stock batch
-                    qty_to_deduct = quantity * product.conversion_factor if sale_type == 'strip' else quantity
-                    batch.current_quantity -= qty_to_deduct
-                    if batch.current_quantity < 0:
-                        raise Exception(f"Insufficient stock for {product.product_name}")
-                    batch.save()
                 
                 # Calculate next invoice number with FY format
-                next_inv = generate_fy_invoice_number(request.tenant)
+                if not invoice_id and not data.get('invoice_number'):
+                    prefix, separator, sequence = invoice.invoice_number.rpartition('-')
+                    if separator and sequence.isdigit():
+                        next_inv = f"{prefix}-{int(sequence) + 1:0{len(sequence)}d}"
+                    else:
+                        next_inv = generate_fy_invoice_number(request.tenant)
+                else:
+                    next_inv = generate_fy_invoice_number(request.tenant)
 
                 # ── Invalidate caches after successful sale ──
                 try:
                     invalidate_pos_cache(tenant_id)
-                    from easypharma.views.reports import invalidate_daily_sale_cache, invalidate_stock_cache
-                    invalidate_daily_sale_cache(tenant_id)
+                    from easypharma.views.reports import invalidate_stock_cache
                     invalidate_stock_cache(tenant_id)
                 except Exception:
                     pass  # Cache invalidation failure should never break the sale flow

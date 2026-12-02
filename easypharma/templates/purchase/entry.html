@@ -108,7 +108,7 @@
                     <div class="product-search-section mb-3">
                         <label class="ep-label d-flex justify-content-between align-items-center mb-1">
                             <span><i class="fas fa-pills text-primary me-1"></i> Medicine Name / Product Search <span class="text-danger">*</span></span>
-                            <span class="text-muted fw-normal" style="font-size:0.75rem; text-transform:none;">Type medicine name, salt or brand to search</span>
+                            <span class="text-muted fw-normal" style="font-size:0.75rem; text-transform:none;">Type a name, salt or brand · ↑/↓ move · Enter select</span>
                         </label>
                         <div class="search-wrap position-relative">
                             <div class="position-relative d-flex align-items-center">
@@ -133,7 +133,7 @@
                         </div>
                         <!-- Expiry -->
                         <div>
-                            <label class="ep-label">Expiry <span class="text-danger">*</span></label>
+                            <label class="ep-label">Expiry <span id="expiryRequiredMark" class="text-danger">*</span></label>
                             <div class="expiry-split-wrap" id="expiryWrapper">
                                 {% if general_setup.expiry_date_format == 'dropdown' %}
                                 <div class="d-flex gap-1">
@@ -729,5 +729,5 @@
 </script>
 <script src="{% static 'js/localforage.min.js' %}"></script>
 <script src="{% static 'js/purchase/purchase_entry.js' %}?v=2.2.0"></script>
-<script src="{% static 'js/purchase/purchase.js' %}?v=1.0.6"></script>
+<script src="{% static 'js/purchase/purchase.js' %}?v=1.0.7"></script>
 {% endblock %}

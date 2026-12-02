@@ -3,7 +3,7 @@
 
 {% block content %}
 <!-- Tom Select (searchable dropdown) -->
-<link href="https://cdn.jsdelivr.net/npm/tom-select@2.3.1/dist/css/tom-select.bootstrap5.min.css" rel="stylesheet">
+<link href="{% static 'vendor/tom-select/css/tom-select.bootstrap5.min.css' %}" rel="stylesheet">
 
 <div class="container-fluid">
     <div class="row align-items-center mb-4">
@@ -173,6 +173,17 @@
 </div>
 
 <style>
+  #productForm .ts-wrapper.dropdown-active {
+    z-index: 2;
+  }
+  #productForm .ts-dropdown {
+    background-color: #fff;
+  }
+  #productForm .ts-dropdown .active[data-selectable] {
+    background-color: #dbeafe;
+    box-shadow: inset 0 0 0 2px #2563eb;
+    color: #1e3a8a;
+  }
   .saving-spinner {
     width: 52px; height: 52px;
     border: 5px solid #e9ecef;
@@ -240,7 +251,7 @@
 
 {% block extra_js %}
 <!-- Tom Select (searchable dropdown) -->
-<script src="https://cdn.jsdelivr.net/npm/tom-select@2.3.1/dist/js/tom-select.complete.min.js"></script>
+<script src="{% static 'vendor/tom-select/js/tom-select.complete.min.js' %}"></script>
 
 <script>
 let qaModal;

@@ -1559,9 +1559,9 @@ document.addEventListener('DOMContentLoaded', function() {
             if (!quickCartItems || quickCartItems.length === 0) {
                 e.preventDefault();
                 if (window.showToast) {
-                    window.showToast("Wapsi Save Nahi Ho Sakti", "Return cart me koi bhi medicine nahi hai. Kripya pehle medicine search karke add karein.", "danger");
+                    window.showToast("Unable to save return", "Add at least one medicine to the return cart before saving.", "danger");
                 } else {
-                    alert("Return cart me koi bhi medicine nahi hai. Kripya pehle medicine search karke add karein.");
+                    alert("Add at least one medicine to the return cart before saving.");
                 }
                 return false;
             }
@@ -1595,9 +1595,9 @@ document.addEventListener('DOMContentLoaded', function() {
                     }
                 });
                 if (window.showToast) {
-                    window.showToast("Return Quantity Dalein", "Kisi bhi medicine ki wapsi quantity 0 se zyada enter nahi ki gayi hai. Kripya kam se kam ek medicine ki quantity dalein.", "warning");
+                    window.showToast("Enter return quantity", "Enter a return quantity greater than zero for at least one medicine.", "warning");
                 } else {
-                    alert("Kripya kam se kam ek medicine ki wapsi quantity enter karein.");
+                    alert("Enter a return quantity greater than zero for at least one medicine.");
                 }
                 return false;
             }

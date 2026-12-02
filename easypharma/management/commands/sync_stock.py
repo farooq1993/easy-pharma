@@ -1,8 +1,9 @@
 from django.core.management.base import BaseCommand
-from easypharma.models.stock import StockBatch
+from easypharma.models.stock import StockBatch, StockDiscard
 from easypharma.models.purchase_invoice import PurchaseItem, OpeningStockItem
 from easypharma.models.sales import SaleItem, SalesReturnItem
 from easypharma.models.general_setup import GeneralSetup
+from django.db.models import Sum
 from tenants.models import Tenant
 
 class Command(BaseCommand):
@@ -26,6 +27,13 @@ class Command(BaseCommand):
             sale_type = setup.sale_type if setup else 'unit'
 
             batches = StockBatch.objects.filter(tenant=tenant)
+            discard_items = StockDiscard.objects.filter(tenant=tenant).values(
+                'product_id', 'batch_number'
+            ).annotate(total=Sum('quantity'))
+            discard_totals = {
+                (item['product_id'], item['batch_number']): item['total']
+                for item in discard_items
+            }
             mismatch_count = 0
 
             for batch in batches:
@@ -82,8 +90,13 @@ class Command(BaseCommand):
                     batch_number=batch.batch_number
                 )
                 total_expiry_return = sum(item.quantity * conversion_factor for item in expiry_items)
+                total_discard = discard_totals.get((product.id, batch.batch_number), 0) or 0
 
-                expected_quantity = max(0, total_opening + total_purchase - total_sale + total_returns - total_expiry_return)
+                expected_quantity = max(
+                    0,
+                    total_opening + total_purchase - total_sale + total_returns
+                    - total_expiry_return - total_discard
+                )
 
                 if expected_quantity != batch.current_quantity:
                     mismatch_count += 1
@@ -91,7 +104,8 @@ class Command(BaseCommand):
                         f"Mismatch! Product: {product.product_name} | Batch: {batch.batch_number}\n"
                         f"  -> DB Stock: {batch.current_quantity}\n"
                         f"  -> Expected: {expected_quantity}\n"
-                        f"  (Opening: {total_opening}, Purchase: {total_purchase}, Sale: {total_sale}, Returns: {total_returns})"
+                        f"  (Opening: {total_opening}, Purchase: {total_purchase}, Sale: {total_sale}, "
+                        f"Returns: {total_returns}, Expiry Returns: {total_expiry_return}, Discards: {total_discard})"
                     ))
                     
                     if apply_fix:
