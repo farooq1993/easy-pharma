@@ -29,7 +29,7 @@ class DoctorListView(LoginRequiredMixin, ListView):
 class DoctorCreateView(LoginRequiredMixin, CreateView):
     model = DoctorModel
     template_name = 'doctor/doctor_form.html'
-    fields = ['name', 'phone', 'email', 'specialization', 'doctor_commission', 'is_default']
+    fields = ['name', 'phone', 'email', 'qualification', 'specialization', 'doctor_commission', 'is_default']
     success_url = reverse_lazy('doctor_list')
     login_url = 'login/'
 
@@ -43,7 +43,7 @@ class DoctorCreateView(LoginRequiredMixin, CreateView):
 class DoctorUpdateView(LoginRequiredMixin, UpdateView):
     model = DoctorModel
     template_name = 'doctor/doctor_form.html'
-    fields = ['name', 'phone', 'email', 'specialization', 'doctor_commission', 'is_default']
+    fields = ['name', 'phone', 'email', 'qualification', 'specialization', 'doctor_commission', 'is_default']
     success_url = reverse_lazy('doctor_list')
     login_url = 'login/'
 
@@ -83,7 +83,9 @@ class DoctorAPIView(ListView):
 
     def get(self, request, *args, **kwargs):
         logger.debug('DoctorAPIView.get tenant=%s user=%s', request.tenant, request.user)
-        doctors = DoctorModel.objects.filter(tenant=request.tenant).values('id', 'name', 'phone', 'email', 'specialization', 'doctor_commission')
+        doctors = DoctorModel.objects.filter(tenant=request.tenant).values(
+            'id', 'name', 'phone', 'email', 'qualification', 'specialization', 'doctor_commission'
+        )
         return JsonResponse(list(doctors), safe=False)
 
     def post(self, request, *args, **kwargs):
@@ -95,6 +97,7 @@ class DoctorAPIView(ListView):
                 name=data['name'],
                 phone=data.get('phone'),
                 email=data.get('email'),
+                qualification=data.get('qualification'),
                 specialization=data.get('specialization'),
                 doctor_commission=self.parse_commission(data.get('doctor_commission')),
                 is_default=data.get('is_default', False)
@@ -110,7 +113,7 @@ class DoctorAPIView(ListView):
             data = json.loads(request.body)
             logger.info('DoctorAPIView.patch tenant=%s user=%s data=%s', request.tenant, request.user, data)
             doctor = get_object_or_404(DoctorModel, id=data['id'], tenant=request.tenant)
-            for field in ['name', 'phone', 'email', 'specialization', 'is_default']:
+            for field in ['name', 'phone', 'email', 'qualification', 'specialization', 'is_default']:
                 if field in data:
                     setattr(doctor, field, data[field])
             if 'doctor_commission' in data:

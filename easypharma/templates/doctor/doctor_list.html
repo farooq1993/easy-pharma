@@ -27,6 +27,7 @@
                             <th>Name</th>
                             <th>Phone</th>
                             <th>Email</th>
+                            <th>Degree / Qualification</th>
                             <th>Specialization</th>
                             <th>Commission</th>
                             <th>Default</th>
@@ -48,6 +49,10 @@
                             <td>
                                 <span class="doctor-email">{{ doctor.email|default:"-" }}</span>
                                 <input type="email" class="form-control form-control-sm d-none doctor-email-input" value="{{ doctor.email }}">
+                            </td>
+                            <td>
+                                <span class="doctor-qualification">{{ doctor.qualification|default:"-" }}</span>
+                                <input type="text" class="form-control form-control-sm d-none doctor-qualification-input" value="{{ doctor.qualification }}">
                             </td>
                             <td>
                                 <span class="doctor-specialization">{{ doctor.specialization|default:"-" }}</span>
@@ -81,7 +86,7 @@
                         </tr>
                         {% empty %}
                         <tr>
-                            <td colspan="8" class="text-center py-5 text-muted">
+                            <td colspan="9" class="text-center py-5 text-muted">
                                 No doctors found. Click "Add Doctor" to create one.
                             </td>
                         </tr>
@@ -117,6 +122,10 @@
                         <input type="email" name="email" class="form-control py-2">
                     </div>
                     <div class="mb-3">
+                        <label class="form-label small text-uppercase fw-bold">Degree / Qualification</label>
+                        <input type="text" name="qualification" class="form-control py-2" placeholder="e.g. MBBS, BAMS">
+                    </div>
+                    <div class="mb-3">
                         <label class="form-label small text-uppercase fw-bold">Specialization</label>
                         <input type="text" name="specialization" class="form-control py-2">
                     </div>
@@ -143,8 +152,8 @@
 <script>
 function toggleEdit(id) {
     const row = document.getElementById(`doctor-row-${id}`);
-    const displayElements = row.querySelectorAll('.doctor-name, .doctor-phone, .doctor-email, .doctor-specialization, .doctor-commission, .edit-btn, .save-btn');
-    const inputElements = row.querySelectorAll('.doctor-name-input, .doctor-phone-input, .doctor-email-input, .doctor-specialization-input, .doctor-commission-input, .doctor-default');
+    const displayElements = row.querySelectorAll('.doctor-name, .doctor-phone, .doctor-email, .doctor-qualification, .doctor-specialization, .doctor-commission, .edit-btn, .save-btn');
+    const inputElements = row.querySelectorAll('.doctor-name-input, .doctor-phone-input, .doctor-email-input, .doctor-qualification-input, .doctor-specialization-input, .doctor-commission-input, .doctor-default');
     const badgeElement = row.querySelector('.badge, .text-muted');
 
     displayElements.forEach(el => el.classList.toggle('d-none'));
@@ -159,6 +168,7 @@ async function saveDoctor(id) {
         name: row.querySelector('.doctor-name-input').value,
         phone: row.querySelector('.doctor-phone-input').value,
         email: row.querySelector('.doctor-email-input').value,
+        qualification: row.querySelector('.doctor-qualification-input').value,
         specialization: row.querySelector('.doctor-specialization-input').value,
         doctor_commission: row.querySelector('.doctor-commission-input').value,
         is_default: row.querySelector('.doctor-default').checked
@@ -219,6 +229,7 @@ document.getElementById('addDoctorForm').addEventListener('submit', async functi
         name: formData.get('name'),
         phone: formData.get('phone'),
         email: formData.get('email'),
+        qualification: formData.get('qualification'),
         specialization: formData.get('specialization'),
         doctor_commission: formData.get('doctor_commission'),
         is_default: formData.get('is_default') === 'on'

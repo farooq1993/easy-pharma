@@ -6,7 +6,8 @@ from django.http import JsonResponse
 from django.contrib import messages
 from django.db import transaction
 from django.contrib.auth.mixins import LoginRequiredMixin
-from django.db.models import F, Q, Sum, Count
+from django.db.models import F, Q, Sum, Count, Window
+from django.db.models.functions import RowNumber
 from django.core.cache import cache
 from easypharma.models.general_setup import GeneralSetup
 from easypharma.models.stock import StockBatch
@@ -24,6 +25,7 @@ from easypharma.models.doctor import DoctorModel #DoctorModel
 
 # ── POS cache helpers ──────────────────────────────────────────
 POS_CACHE_TIMEOUT = 180  # 3 minutes
+POS_PATIENT_CACHE_TIMEOUT = 2 * 24 * 60 * 60
 
 
 def calculate_sale_summary(sub_total, tax_amount, discount_amount=0):
@@ -70,6 +72,46 @@ def _pos_products_cache_key(tenant_id):
 def _pos_customers_cache_key(tenant_id):
     return f'pos_customers:{tenant_id}'
 
+def _pos_patient_directory_cache_key(tenant_id):
+    return f'pos_patient_directory_v3:{tenant_id}'
+
+def invalidate_pos_patient_directory_cache(tenant_id):
+    cache.delete(_pos_patient_directory_cache_key(tenant_id))
+
+def update_pos_patient_directory_cache(tenant_id, patient_name, patient_phone, patient_address, created_at):
+    name = (patient_name or '').strip()
+    if not name:
+        return
+
+    cache_key = _pos_patient_directory_cache_key(tenant_id)
+    patients = cache.get(cache_key)
+    if patients is None:
+        return
+
+    timestamp = created_at.timestamp() if created_at else timezone.now().timestamp()
+    patient_key = name.casefold()
+    patient = next(
+        (item for item in patients if item['name'].casefold() == patient_key),
+        None,
+    )
+    if patient is None:
+        patients.append({
+            'name': name,
+            'phone': patient_phone or '',
+            'address': patient_address or '',
+            'last_seen': timestamp,
+        })
+    elif timestamp >= patient['last_seen']:
+        patient.update({
+            'name': name,
+            'phone': patient_phone or '',
+            'address': patient_address or '',
+            'last_seen': timestamp,
+        })
+
+    patients.sort(key=lambda item: item['last_seen'], reverse=True)
+    cache.set(cache_key, patients, POS_PATIENT_CACHE_TIMEOUT)
+
 
 def invalidate_pos_cache(tenant_id):
     """Call after any stock-changing event (sale saved, deleted, purchase entry)."""
@@ -81,6 +123,81 @@ def invalidate_pos_cache(tenant_id):
         cache.incr(f'pos_search_v:{tenant_id}')
     except ValueError:
         cache.set(f'pos_search_v:{tenant_id}', 1, timeout=None)
+
+
+class POSPatientSearchAPI(LoginRequiredMixin, View):
+    def get(self, request):
+        query = request.GET.get('q', '').strip()
+        load_directory = request.GET.get('directory') == '1'
+        if len(query) < 2 and not load_directory:
+            return JsonResponse({'patients': [], 'has_more': False})
+
+        tenant = request.tenant
+        cache_key = _pos_patient_directory_cache_key(tenant.id)
+        cached_patients = cache.get(cache_key)
+        if cached_patients is None:
+            invoice_matches = SaleInvoice.objects.filter(
+                tenant=tenant,
+            ).exclude(
+                patient_name__isnull=True,
+            ).exclude(
+                patient_name='',
+            ).annotate(
+                patient_rank=Window(
+                    expression=RowNumber(),
+                    partition_by=[F('patient_name')],
+                    order_by=F('created_at').desc(),
+                ),
+            ).filter(
+                patient_rank=1,
+            ).order_by(
+                '-created_at',
+            ).values(
+                'patient_name',
+                'patient_phone',
+                'patient_address',
+                'created_at',
+            )
+
+            patients = {}
+            for row in invoice_matches:
+                name = row['patient_name'].strip()
+                if name:
+                    patients.setdefault(name.casefold(), {
+                        'name': name,
+                        'phone': row['patient_phone'] or '',
+                        'address': row['patient_address'] or '',
+                        'last_seen': row['created_at'].timestamp(),
+                    })
+
+            cached_patients = sorted(
+                patients.values(),
+                key=lambda patient: patient['last_seen'],
+                reverse=True,
+            )
+            cache.set(cache_key, cached_patients, POS_PATIENT_CACHE_TIMEOUT)
+
+        if load_directory:
+            return JsonResponse({
+                'names': [patient['name'] for patient in cached_patients],
+            })
+
+        query_prefix = query.casefold()
+        matches = []
+        has_more = False
+        for patient in cached_patients:
+            if patient['name'].casefold().startswith(query_prefix):
+                if len(matches) == 10:
+                    has_more = True
+                    break
+                matches.append({
+                    'name': patient['name'],
+                    'phone': patient['phone'],
+                    'address': patient['address'],
+                })
+
+        return JsonResponse({'patients': matches, 'has_more': has_more})
+
 
 class POSView(LoginRequiredMixin,View):
     template_name = 'sales/pos.html'
@@ -472,6 +589,35 @@ class POSView(LoginRequiredMixin,View):
 
 class PrintInvoiceView(LoginRequiredMixin, View):
 
+    @staticmethod
+    def normalize_doctor_name(name):
+        normalized = (name or '').strip().casefold()
+        for prefix in ('doctor ', 'dr.', 'dr '):
+            if normalized.startswith(prefix):
+                return normalized[len(prefix):].strip()
+        return normalized
+
+    @classmethod
+    def get_doctor_print_details(cls, invoice, tenant):
+        raw_doctor_name = (invoice.doctor_name or '').strip()
+        is_self_sale = not raw_doctor_name or raw_doctor_name.casefold() == 'self'
+        doctor_display_name = raw_doctor_name or 'SELF'
+        doctor_qualification = ''
+
+        if not is_self_sale:
+            if not raw_doctor_name.casefold().startswith(('dr.', 'dr ', 'doctor ')):
+                doctor_display_name = f'Dr. {raw_doctor_name}'
+
+            doctor_name_key = cls.normalize_doctor_name(raw_doctor_name)
+            for doctor_name, qualification in DoctorModel.objects.filter(
+                tenant=tenant
+            ).values_list('name', 'qualification'):
+                if cls.normalize_doctor_name(doctor_name) == doctor_name_key:
+                    doctor_qualification = (qualification or '').strip()
+                    break
+
+        return doctor_display_name, doctor_qualification
+
     def get(self, request, invoice_id):
         invoice = get_object_or_404(
             SaleInvoice.objects.prefetch_related('items', 'items__product'),
@@ -484,17 +630,23 @@ class PrintInvoiceView(LoginRequiredMixin, View):
 
         ps, _ = PrintSetup.objects.get_or_create(tenant=tenant)
         total_qty = sum(item.quantity for item in invoice.items.all())
+        doctor_display_name, doctor_qualification = self.get_doctor_print_details(invoice, tenant)
+
         # Paper size ke hisab se template aur width select karo
-        if ps.paper_size == 'A4':
+        if ps.paper_size in ['A4', 'A5']:
             W = 55
             template = 'sales/print_invoice_a4.html'
-            bill_text = self.generate_bill_text(invoice, ps, W)
+            bill_text = self.generate_bill_text(
+                invoice, ps, W, doctor_display_name, doctor_qualification
+            )
             
 
         elif ps.paper_size in ['4x6', '8x4']:
             W = 65
             template = 'sales/print_invoice.html'
-            single = self.generate_bill_text(invoice, ps, W)
+            single = self.generate_bill_text(
+                invoice, ps, W, doctor_display_name, doctor_qualification
+            )
             if ps.print_single_copy:
                 bill_text = single
             else:
@@ -503,12 +655,16 @@ class PrintInvoiceView(LoginRequiredMixin, View):
         elif ps.paper_size in ['80mm', '58mm']:
             W = 32 if ps.paper_size == '58mm' else 42
             template = 'sales/print_invoice_thermal.html'
-            bill_text = self.generate_bill_text(invoice, ps, W)
+            bill_text = self.generate_bill_text(
+                invoice, ps, W, doctor_display_name, doctor_qualification
+            )
 
         else:
             W = 55
             template = 'sales/print_invoice_a4.html'
-            bill_text = self.generate_bill_text(invoice, ps, W)
+            bill_text = self.generate_bill_text(
+                invoice, ps, W, doctor_display_name, doctor_qualification
+            )
 
         copies = ['ORIGINAL'] if ps.print_single_copy else ['ORIGINAL', 'DUPLICATE']
 
@@ -518,9 +674,11 @@ class PrintInvoiceView(LoginRequiredMixin, View):
             'bill_text': bill_text,
             'copies': copies,  
             'total_qty': total_qty,
+            'doctor_display_name': doctor_display_name,
+            'doctor_qualification': doctor_qualification,
         })
 
-    def generate_bill_text(self, invoice, ps, W):
+    def generate_bill_text(self, invoice, ps, W, doctor_display_name=None, doctor_qualification=''):
         lines = []
         lines.append(" ")
         invoice_date = invoice.created_at.strftime('%d/%m/%Y')
@@ -549,7 +707,10 @@ class PrintInvoiceView(LoginRequiredMixin, View):
         lines.append(" " + f"Pt  : {invoice.patient_name or 'CASH CUSTOMER'}"[:W])
         if invoice.patient_address:
             lines.append(" " + f"Addr: {invoice.patient_address}"[:W])
-        lines.append(" " + f"Dr  : {invoice.doctor_name or 'SELF'}"[:W])
+        doctor_line = f"Ref. Doctor: {doctor_display_name or invoice.doctor_name or 'SELF'}"
+        if doctor_qualification:
+            doctor_line += f", {doctor_qualification}"
+        lines.append(" " + doctor_line[:W])
         lines.append(" " + "-" * W)
 
         # === ITEMS HEADER ===
@@ -669,7 +830,7 @@ class PrintInvoiceView(LoginRequiredMixin, View):
         # Signature (dot matrix me text se)
         if ps.show_pharmacist_signature:
             lines.append("")
-            lines.append(" " + " " * 35 + "Pharmacist Signature")
+            lines.append(" " + " " * 30 + "Pharmacist Signature")
             # lines.append(" " + " " * 35 + "____________________")
 
         # Custom footer
@@ -707,26 +868,43 @@ class PrintInvoiceDirectView(LoginRequiredMixin, View):
         tenant = invoice.tenant or request.tenant
 
         ps, _ = PrintSetup.objects.get_or_create(tenant=tenant)
+
+        if ps.paper_size == 'A5':
+            return JsonResponse({
+                'success': False,
+                'error': 'A5 printing uses the browser print dialog.',
+            })
         
         printer_view = PrintInvoiceView()
+        doctor_display_name, doctor_qualification = printer_view.get_doctor_print_details(
+            invoice, tenant
+        )
         
         if ps.paper_size == 'A4':
             W = 55
-            single = printer_view.generate_bill_text(invoice, ps, W)
+            single = printer_view.generate_bill_text(
+                invoice, ps, W, doctor_display_name, doctor_qualification
+            )
             bill_text = single
         elif ps.paper_size in ['4x6', '8x4']:
             W = 65
-            single = printer_view.generate_bill_text(invoice, ps, W)
+            single = printer_view.generate_bill_text(
+                invoice, ps, W, doctor_display_name, doctor_qualification
+            )
             if ps.print_single_copy:
                 bill_text = single
             else:
                 bill_text = single + "\n\n" + single
         elif ps.paper_size in ['80mm', '58mm']:
             W = 32 if ps.paper_size == '58mm' else 42
-            bill_text = printer_view.generate_bill_text(invoice, ps, W)
+            bill_text = printer_view.generate_bill_text(
+                invoice, ps, W, doctor_display_name, doctor_qualification
+            )
         else:
             W = 55
-            bill_text = printer_view.generate_bill_text(invoice, ps, W)
+            bill_text = printer_view.generate_bill_text(
+                invoice, ps, W, doctor_display_name, doctor_qualification
+            )
 
         # Feed paper a bit and reset printer (for dot matrix standard)
         bill_text += "\n\n\n\n\x1b@"

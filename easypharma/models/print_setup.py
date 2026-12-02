@@ -5,6 +5,7 @@ from tenants.models import Tenant
 class PrintSetup(models.Model):
     PAPER_SIZE_CHOICES = [
         ('A4', 'A4 (210mm × 297mm)'),
+        ('A5', 'A5 — Half A4 (148.5mm × 210mm)'),
         ('80mm', '80mm Thermal'),
         ('58mm', '58mm Thermal'),
         ('8x4', 'Epson LX310 Standard (8" × 4" Dot Matrix)'),

@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 from django.contrib.auth import get_user_model
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.contrib.sessions.middleware import SessionMiddleware
+from django.core.cache import cache
 from django.test import RequestFactory, TestCase
 from django.test.utils import CaptureQueriesContext
 from django.db import connection
@@ -14,7 +15,9 @@ import json
 from easypharma.models.Items import ProductTax, Products
 from easypharma.models.general_setup import GeneralSetup
 from easypharma.models.purchase_invoice import OpeningStock, OpeningStockItem
-from easypharma.models.sales import SaleInvoice, SaleItem, SalesReturn, SalesReturnItem
+from easypharma.models.sales import Customer, SaleInvoice, SaleItem, SalesReturn, SalesReturnItem
+from easypharma.models.doctor import DoctorModel
+from easypharma.models.print_setup import PrintSetup
 from easypharma.models.stock import StockBatch, StockDiscard
 from easypharma.views.reports import DailySaleReportView
 from easypharma.views.utility import ExpiredStockView, StockMismatchView
@@ -22,8 +25,8 @@ from easypharma.views.purchase import OpeningStockEntryView
 from easypharma.views.master import AIProductAutoFillAPI
 from easypharma.views.sales import (SalesReturnView, SalesReturnListView, SalesReturnDeleteView,
                                    SalesReturnDetailAPIView, CustomerInvoicesAPIView,
-                                   InvoiceItemsAPIView, ProductSalesHistoryAPIView, POSView,
-                                   calculate_sale_summary)
+                                   InvoiceItemsAPIView, ProductSalesHistoryAPIView, POSPatientSearchAPI, POSView,
+                                   PrintInvoiceView, calculate_sale_summary)
 from tenants.models import Tenant
 
 
@@ -101,6 +104,72 @@ class DailySaleReportViewTests(TestCase):
         self.assertEqual(context['daily_stats']['gross_total_amount'], Decimal('1000.00'))
         self.assertEqual(context['daily_stats']['total_return_amount'], Decimal('200.00'))
         self.assertEqual(context['daily_stats']['total_amount'], Decimal('800.00'))
+
+
+class PrintInvoiceViewTests(TestCase):
+    def test_a4_bill_prints_referring_doctor_qualification(self):
+        user = get_user_model().objects.create_user(
+            username='print-tester',
+            user_type='tenant_owner',
+            password='secret123',
+        )
+        tenant = Tenant.objects.create(
+            name='Print Tenant',
+            subdomain='printtenant',
+            pharmacy_name='Print Pharmacy',
+            owner=user,
+        )
+        DoctorModel.objects.create(
+            tenant=tenant,
+            name='Alan Doe',
+            qualification='MBBS',
+        )
+        invoice = SaleInvoice.objects.create(
+            tenant=tenant,
+            invoice_number='INV-PRINT-001',
+            user=user,
+            doctor_name='DR. ALAN DOE',
+        )
+
+        request = RequestFactory().get(f'/pos/print/{invoice.id}/')
+        request.user = user
+        request.tenant = tenant
+        response = PrintInvoiceView().get(request, invoice.id)
+        printed_bill = response.content.decode()
+
+        self.assertIn('Ref. Doctor :', printed_bill)
+        self.assertIn('DR. ALAN DOE, MBBS', printed_bill)
+        self.assertIn('ORDER SUMMARY', printed_bill)
+
+    def test_a5_print_uses_one_copy_per_a5_sheet(self):
+        user = get_user_model().objects.create_user(
+            username='a5-print-tester',
+            user_type='tenant_owner',
+            password='secret123',
+        )
+        tenant = Tenant.objects.create(
+            name='A5 Print Tenant',
+            subdomain='a5printtenant',
+            pharmacy_name='A5 Print Pharmacy',
+            owner=user,
+        )
+        invoice = SaleInvoice.objects.create(
+            tenant=tenant,
+            invoice_number='INV-A5-001',
+            user=user,
+        )
+        PrintSetup.objects.create(tenant=tenant, paper_size='A5')
+
+        request = RequestFactory().get(f'/pos/print/{invoice.id}/')
+        request.user = user
+        request.tenant = tenant
+        response = PrintInvoiceView().get(request, invoice.id)
+        printed_bill = response.content.decode()
+
+        self.assertIn('size: A5 portrait', printed_bill)
+        self.assertIn('height: 210mm', printed_bill)
+        self.assertIn('page-break-before: always', printed_bill)
+        self.assertEqual(printed_bill.count('<div class="copy">'), 2)
 
 
 class SalesReturnFlowTests(TestCase):
@@ -530,6 +599,179 @@ class SalesReturnFlowTests(TestCase):
         for index, (_, batch) in enumerate(products_and_batches):
             batch.refresh_from_db()
             self.assertEqual(batch.current_quantity, 80 if index == 0 else 100)
+
+
+class POSPatientSearchTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username='patient-search-tester',
+            user_type='tenant_owner',
+            password='secret123',
+        )
+        self.tenant = Tenant.objects.create(
+            name='Patient Search Tenant',
+            subdomain='patientsearch',
+            pharmacy_name='Patient Search Pharmacy',
+            address='Test Address',
+            owner=self.user,
+        )
+        self.factory = RequestFactory()
+        cache.clear()
+
+    def search(self, query):
+        request = self.factory.get('/api/pos/patient-search/', {'q': query})
+        request.tenant = self.tenant
+        request.user = self.user
+        return POSPatientSearchAPI().get(request)
+
+    def get_patient_directory(self):
+        request = self.factory.get(
+            '/api/pos/patient-search/',
+            {'directory': '1'},
+        )
+        request.tenant = self.tenant
+        request.user = self.user
+        return POSPatientSearchAPI().get(request)
+
+    def test_suggests_only_saved_invoice_names_with_latest_details(self):
+        older_invoice = SaleInvoice.objects.create(
+            tenant=self.tenant,
+            invoice_number='INV-PATIENT-OLD',
+            patient_name='Patient Shah',
+            patient_address='Old Address',
+            patient_phone='1111111111',
+            user=self.user,
+        )
+        SaleInvoice.objects.filter(id=older_invoice.id).update(
+            created_at=timezone.now() - timedelta(days=1),
+        )
+        SaleInvoice.objects.create(
+            tenant=self.tenant,
+            invoice_number='INV-PATIENT-NEW',
+            patient_name='Patient Shah',
+            patient_address='New Address',
+            patient_phone='2222222222',
+            user=self.user,
+        )
+        Customer.objects.create(
+            tenant=self.tenant,
+            name='Patient Customer',
+            phone='3333333333',
+            address='Customer Address',
+        )
+        other_tenant = Tenant.objects.create(
+            name='Other Patient Tenant',
+            subdomain='otherpatient',
+            pharmacy_name='Other Pharmacy',
+            address='Other Address',
+            owner=self.user,
+        )
+        SaleInvoice.objects.create(
+            tenant=other_tenant,
+            invoice_number='INV-PATIENT-OTHER',
+            patient_name='Patient Hidden',
+            user=self.user,
+        )
+
+        response = self.search('Pat')
+
+        self.assertEqual(response.status_code, 200)
+        patients = json.loads(response.content)['patients']
+        patients_by_name = {patient['name']: patient for patient in patients}
+        self.assertIn('Patient Shah', patients_by_name)
+        self.assertEqual(patients_by_name['Patient Shah']['phone'], '2222222222')
+        self.assertEqual(patients_by_name['Patient Shah']['address'], 'New Address')
+        self.assertNotIn('Patient Customer', patients_by_name)
+        self.assertNotIn('Patient Hidden', patients_by_name)
+
+    def test_requires_two_characters_before_searching(self):
+        response = self.search('P')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            json.loads(response.content),
+            {'patients': [], 'has_more': False},
+        )
+
+    def test_directory_endpoint_returns_only_saved_patient_names(self):
+        SaleInvoice.objects.create(
+            tenant=self.tenant,
+            invoice_number='INV-PATIENT-DIRECTORY',
+            patient_name='Directory Patient',
+            user=self.user,
+        )
+
+        response = self.get_patient_directory()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            json.loads(response.content),
+            {'names': ['Directory Patient']},
+        )
+
+    def test_reuses_tenant_patient_directory_from_cache(self):
+        SaleInvoice.objects.create(
+            tenant=self.tenant,
+            invoice_number='INV-PATIENT-CACHE',
+            patient_name='Patient Cache',
+            user=self.user,
+        )
+
+        with CaptureQueriesContext(connection) as cache_miss_queries:
+            first_response = self.search('Pa')
+        with CaptureQueriesContext(connection) as cache_hit_queries:
+            second_response = self.search('Patient C')
+
+        self.assertTrue(json.loads(first_response.content)['patients'])
+        self.assertEqual(
+            json.loads(second_response.content)['patients'][0]['name'],
+            'Patient Cache',
+        )
+        self.assertGreater(len(cache_miss_queries), 0)
+        self.assertEqual(len(cache_hit_queries), 0)
+
+    def test_patient_search_reports_truncated_prefix_results(self):
+        for index in range(11):
+            SaleInvoice.objects.create(
+                tenant=self.tenant,
+                invoice_number=f'INV-PATIENT-LIMIT-{index}',
+                patient_name=f'Patient {index}',
+                user=self.user,
+            )
+
+        response = self.search('Pa')
+        data = json.loads(response.content)
+
+        self.assertEqual(len(data['patients']), 10)
+        self.assertTrue(data['has_more'])
+
+    def test_new_sale_patient_is_added_to_cached_directory(self):
+        SaleInvoice.objects.create(
+            tenant=self.tenant,
+            invoice_number='INV-PATIENT-INITIAL',
+            patient_name='Patient Initial',
+            user=self.user,
+        )
+        self.search('Pa')
+
+        with self.captureOnCommitCallbacks(execute=True):
+            SaleInvoice.objects.create(
+                tenant=self.tenant,
+                invoice_number='INV-PATIENT-RATNA',
+                patient_name='Ratna Patil',
+                patient_phone='1234567890',
+                patient_address='Test Address',
+                user=self.user,
+            )
+
+        with CaptureQueriesContext(connection) as cache_hit_queries:
+            response = self.search('Rat')
+
+        self.assertEqual(
+            json.loads(response.content)['patients'][0]['name'],
+            'Ratna Patil',
+        )
+        self.assertEqual(len(cache_hit_queries), 0)
 
 
 class AIProductAutoFillTests(TestCase):
