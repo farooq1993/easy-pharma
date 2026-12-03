@@ -2,22 +2,18 @@
 {% load static %}
 
 {% block content %}
-<link rel="stylesheet" href="{% static 'css/customecss/pos.css' %}">
+<link rel="stylesheet" href="{% static 'css/customecss/pos.css' %}?v=2.7.0">
 
-<div class="py-2">
-    <!-- Breadcrumb & Back Bar -->
-    <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
-        <nav aria-label="breadcrumb">
-            <ol class="breadcrumb mb-0" style="font-size: 0.85rem;">
-                <li class="breadcrumb-item"><a href="{% url 'pos_list' %}" class="text-decoration-none text-muted"><i class="fas fa-file-invoice-dollar me-1"></i>Sales</a></li>
-                <li class="breadcrumb-item active text-primary fw-semibold" aria-current="page">New Sale (POS)</li>
-            </ol>
-        </nav>
-        <div class="d-flex align-items-center gap-2">
-            <a href="{% url 'pos_list' %}" class="btn btn-sm btn-outline-secondary rounded-pill px-3 py-1 fw-bold shadow-sm" id="posBackBtn" title="Back to Sales List (Press Esc)">
-                <i class="fas fa-arrow-left me-1"></i> Back to Sales <span class="badge bg-light text-dark border ms-1 x-small fw-normal">Esc</span>
-            </a>
+<div class="py-2 pos-workspace">
+    <div class="pos-page-header">
+        <div>
+            <div class="pos-page-eyebrow"><i class="fas fa-cash-register me-2"></i>SALES WORKSPACE</div>
+            <h1 class="pos-page-title">New Sale <span>Point of Sale</span></h1>
+            <p class="pos-page-subtitle">Add medicines; your total and Save Bill button stay at the bottom.</p>
         </div>
+        <a href="{% url 'pos_list' %}" class="btn btn-sm btn-outline-secondary rounded-pill px-3 py-2 fw-bold" id="posBackBtn" title="Back to Sales List (Press Esc)">
+            <i class="fas fa-arrow-left me-1"></i> Back to Sales <kbd>Esc</kbd>
+        </a>
     </div>
 
     <!-- Mode Notice Banner -->
@@ -33,36 +29,42 @@
     </div>
 
     <!-- Search Bar Row -->
-    <div class="row g-3 mb-3">
+    <div class="row g-3 mb-3 pos-search-row">
         <div class="col-12">
-            <div class="position-relative">
+            <div class="pos-search-shell position-relative">
+                <label for="productSearch" class="visually-hidden">Search medicines by name, salt, or company</label>
                 <input type="text" id="productSearch"
                     class="form-control py-3 ps-5 rounded-pill shadow-sm"
-                    placeholder="Search by medicine name... (press / to focus)"
-                    style="font-size: 1rem; min-height: 52px; transition: all 0.2s;" autoComplete="off">
+                    placeholder="Search medicine, salt, or company…"
+                    style="font-size: 1rem; min-height: 52px; transition: all 0.2s;"
+                    aria-label="Search medicines" aria-controls="searchResults"
+                    aria-expanded="false" aria-autocomplete="list" autocomplete="off">
                 <i class="fas fa-search position-absolute top-50 start-0 translate-middle-y ms-4" style="color: var(--brand);"></i>
-                <span class="position-absolute top-50 end-0 translate-middle-y me-4 text-muted x-small fw-bold d-none d-md-inline-flex align-items-center gap-1">
-                    <kbd>↓</kbd><kbd>↑</kbd><kbd>↵</kbd>&nbsp;to add
+                <span class="pos-search-shortcut position-absolute top-50 end-0 translate-middle-y me-4 text-muted x-small fw-bold d-none d-md-inline-flex align-items-center gap-1">
+                    <kbd>↑</kbd><kbd>↓</kbd> select <kbd>Enter</kbd> add
                 </span>
-                <div id="searchResults" class="list-group position-absolute w-100 shadow-lg d-none mt-2"
-                    style="z-index: 1050; max-height: 400px; overflow-y: auto;"></div>
+                <div id="searchResults" class="list-group position-absolute w-100 d-none"
+                    aria-label="Medicine search results"></div>
             </div>
         </div>
     </div>
 
-    <div class="row g-3">
+    <div class="row g-3 pos-main-layout">
         <!-- Main POS Area -->
-        <div class="col-lg-8">
-            <div class="card border-0 shadow-sm rounded-4 h-100">
+        <div class="col-lg-8 pos-cart-column">
+            <div class="card border-0 shadow-sm rounded-4 h-100 pos-cart-card">
                 <!-- Tab System for Multi-Bill -->
                 <div class="d-flex mb-3" id="billTabsContainer" style="gap: 10px; overflow-x: auto; padding-bottom: 5px;">
                     <!-- Tabs will be injected here by JS -->
                 </div>
 
                 <div class="card-header py-3 d-flex align-items-center justify-content-between flex-wrap gap-2">
-                    <h5 class="fw-bold mb-0 text-primary">
-                        <i class="fas fa-prescription me-2"></i>Pharmacy POS
-                    </h5>
+                    <div>
+                        <h5 class="fw-bold mb-1 text-primary">
+                            <i class="fas fa-prescription me-2"></i>Current bill
+                        </h5>
+                        <span class="pos-cart-caption">Review selected medicines and quantities</span>
+                    </div>
                     <div class="d-flex align-items-center gap-2">
                         <span class="text-muted x-small text-uppercase fw-bold">Bill No.</span>
                         <span id="runningBillNumber" class="badge fs-6 fw-bold px-3 py-2 rounded-pill">—</span>
@@ -70,8 +72,8 @@
                 </div>
 
                 <div class="card-body p-0">
-                    <div class="table-responsive" style="min-height: 500px;">
-                        <table class="table table-hover align-middle mb-0" id="posTable">
+                    <div class="table-responsive pos-cart-scroll">
+                        <table class="table table-hover align-middle mb-0 pos-table-empty" id="posTable">
                             <thead class="bg-light text-muted small text-uppercase">
                                 <tr>
                                     <th class="ps-4" style="width: 35%;">Medicine</th>
@@ -87,35 +89,15 @@
                         </table>
 
                         <!-- Empty State -->
-                        <div id="emptyState" class="text-center py-5 px-4">
-                            <div class="mb-4 opacity-50"><i class="fas fa-prescription-bottle-medical text-primary" style="font-size: 4rem;"></i></div>
-                            <h4 class="fw-bold text-dark mb-1">Ready for billing</h4>
-                            <p class="text-muted small mb-4 mx-auto" style="max-width: 450px;">
-                                Type <kbd>/</kbd> or use the search bar to find medicines, or use our premium AI scanner to automate the process.
-                            </p>
-
-                            <!-- Premium AI Scanning Banner Inside Cart Area -->
-                            <div class="card border-0 rounded-4 bg-light shadow-sm p-4 mx-auto mb-4 border border-2 border-dashed border-primary position-relative overflow-hidden hover-grow" style="max-width: 500px; cursor: pointer; border-style: dashed !important; transition: all 0.2s;" data-bs-toggle="modal" data-bs-target="#scanPrescriptionModal" onmouseover="this.style.backgroundColor='var(--brand-tint)'" onmouseout="this.style.backgroundColor=''">
-                                <!-- Subtle laser line sweep -->
-                                <div class="scan-bar position-absolute w-100 bg-primary opacity-25" style="height: 2px; top: 0; left: 0; animation: scan-anim 3s infinite ease-in-out;"></div>
-                                <div class="d-flex align-items-center gap-3 text-start">
-                                    <div class="rounded-circle p-3 text-white shadow-sm" style="background: linear-gradient(135deg, var(--brand) 0%, var(--brand-dk) 100%);">
-                                        <i class="fas fa-magic fa-lg"></i>
-                                    </div>
-                                    <div>
-                                        <h6 class="fw-bold text-dark mb-0 d-flex align-items-center gap-2">
-                                            Auto-Billing with AI Scanner
-                                            <span class="badge bg-danger text-uppercase fw-bold" style="font-size: 0.55rem;">⚡ FAST</span>
-                                        </h6>
-                                        <p class="x-small text-muted mb-0 mt-1">
-                                            Got a doctor's handwritten prescription? Upload or scan it here to automatically match stock batches and populate this bill in seconds!
-                                        </p>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div class="alert alert-info small mx-4" role="alert">
-                                <strong>Quick tip:</strong> Type product name → <kbd>↓</kbd> select → <kbd>↵</kbd> add → enter qty → <kbd>↵</kbd> next item
+                        <div id="emptyState" class="pos-empty-state text-center">
+                            <div class="pos-empty-icon"><i class="fas fa-prescription-bottle-medical"></i></div>
+                            <span class="pos-empty-kicker">YOUR BILL STARTS HERE</span>
+                            <h4 class="fw-bold text-dark mb-2">Add your first medicine</h4>
+                            <p class="text-muted small mb-3">Search by medicine name, salt, or manufacturer. Choose the correct batch and quantity.</p>
+                            <div class="pos-empty-shortcuts">
+                                <span><kbd>/</kbd> Search</span>
+                                <span><kbd>↑</kbd><kbd>↓</kbd> Select batch</span>
+                                <span><kbd>Enter</kbd> Add</span>
                             </div>
                         </div>
                     </div>
@@ -141,50 +123,47 @@
         </div>
 
         <!-- Checkout Sidebar -->
-        <div class="col-lg-4">
-            <div class="card border-0 shadow-sm rounded-4 h-100">
+        <div class="col-lg-4 pos-checkout-column">
+            <div class="card border-0 shadow-sm rounded-4 h-100 pos-checkout-card">
                 <div class="card-body p-4 d-flex flex-column">
-                    <!-- Premium AI Scanner Feature Card -->
-                    <div class="card border-0 rounded-4 mb-4 text-white overflow-hidden position-relative shadow-sm hover-grow" style="background: linear-gradient(135deg, var(--brand) 0%, var(--brand-dk) 100%); cursor: pointer;" data-bs-toggle="modal" data-bs-target="#scanPrescriptionModal">
-                        <!-- Subtle background glow -->
-                        <div class="position-absolute rounded-circle opacity-25" style="width: 150px; height: 150px; background: #FFF; filter: blur(50px); top: -50px; right: -50px;"></div>
-                        <div class="card-body p-3 position-relative">
-                            <div class="d-flex justify-content-between align-items-center mb-2">
-                                <span class="badge bg-danger text-uppercase fw-bold animate-pulse" style="letter-spacing: 0.05em; font-size: 0.6rem;">⚡ Fast AI Billing</span>
-                                <i class="fas fa-magic text-warning animate-bounce"></i>
-                            </div>
-                            <h6 class="fw-bold mb-1 text-white" style="font-size: 0.9rem;">Prescription AI Scanner</h6>
-                            <p class="text-white opacity-75 mb-0" style="font-size: 0.72rem; line-height: 1.35;">
-                                Click to scan handwritten doctor prescriptions and automatically match stock batches instantly!
-                            </p>
-                        </div>
-                    </div>
-
                     <div class="mb-4">
                         <div class="d-flex justify-content-between align-items-center mb-3 border-bottom pb-2">
                             <h6 class="fw-bold mb-0 small text-uppercase text-muted">
                                 <i class="fas fa-user-injured me-1" style="color: var(--brand);"></i> Patient Details
                             </h6>
-                            <button type="button" class="btn btn-sm btn-light border py-0 px-2 rounded-pill text-muted fw-semibold" onclick="focusPatientDetails()" title="Jump to Patient Details (F10 / Alt+P)" style="font-size: 0.72rem;">
-                                <kbd class="bg-dark text-white px-1">F10</kbd> or <kbd class="bg-dark text-white px-1">Alt+P</kbd>
-                            </button>
+                            <div class="d-flex align-items-center gap-2">
+                                <button type="button" class="btn btn-sm btn-outline-primary rounded-pill px-2 py-1" data-bs-toggle="modal" data-bs-target="#scanPrescriptionModal" title="Scan a prescription">
+                                    <i class="fas fa-magic me-1"></i> Scan Rx
+                                </button>
+                                <button type="button" class="btn btn-sm btn-light border py-0 px-2 rounded-pill text-muted fw-semibold" onclick="focusPatientDetails()" title="Jump to Patient Details (F10 / Alt+P)" style="font-size: 0.72rem;">
+                                    <kbd class="bg-dark text-white px-1">F10</kbd><span class="d-none d-xl-inline"> or </span><kbd class="bg-dark text-white px-1 d-none d-xl-inline">Alt+P</kbd>
+                                </button>
+                            </div>
                         </div>
                         <div class="mb-2">
                             <label class="form-label x-small text-muted mb-1 fw-bold text-uppercase"><i class="fas fa-calendar-alt me-1"></i> Bill Date</label>
                             <input type="date" id="billDate" class="form-control border-0 bg-light py-2" value="{% if edit_data %}{{ edit_data.date }}{% else %}{{ today_date }}{% endif %}">
                         </div>
                         <div class="mb-2">
-                            <input type="text" id="patientName" class="form-control border-0 bg-light py-2"
-                                placeholder="Patient Name *" autocomplete="off">
+                            <label for="patientName" class="form-label pos-field-label">Patient name <span>*</span></label>
+                            <div class="patient-autocomplete">
+                                <input type="text" id="patientName" class="form-control border-0 bg-light py-2"
+                                    placeholder="Patient Name *" autocomplete="off" role="combobox"
+                                    aria-autocomplete="list" aria-controls="patientNameSuggestions" aria-expanded="false">
+                                <div id="patientNameSuggestions" class="patient-suggestions" role="listbox"
+                                    aria-label="Saved patients" hidden></div>
+                            </div>
                             <div class="invalid-feedback">Patient name is required.</div>
                         </div>
                         <div class="mb-2">
+                            <label for="patientAddress" class="form-label pos-field-label">Address <span>*</span></label>
                             <input type="text" id="patientAddress" class="form-control border-0 bg-light py-2"
                                 placeholder="Patient Address *" autocomplete="off" value="{{ request.tenant.city|default:'' }}">
                             <div class="invalid-feedback">Patient address is required.</div>
                         </div>
                         <div class="row g-2 mb-2">
                         <div class="col-6">
+                            <label for="patientPhone" class="form-label pos-field-label">Mobile</label>
                             <input type="text"
                                 id="patientPhone"
                                 class="form-control border-0 bg-light py-2"
@@ -192,6 +171,13 @@
                         </div>
 
                         <div class="col-6">
+                            <div class="d-flex justify-content-between align-items-center">
+                                <label for="doctorName" class="form-label pos-field-label mb-1">Doctor <span>*</span></label>
+                                <button type="button" class="btn btn-sm btn-outline-primary rounded-pill px-2 py-0 mb-1"
+                                    data-bs-toggle="modal" data-bs-target="#quickAddDoctorModal">
+                                    <i class="fas fa-plus me-1"></i>Add New
+                                </button>
+                            </div>
                             <input type="text"
                                 id="doctorName"
                                 list="doctorList"
@@ -230,27 +216,27 @@
                                 <span class="text-muted small">GST Total</span>
                                 <span class="fw-bold text-primary small" id="summaryTax">0.00</span>
                             </div>
-                            <div class="d-flex justify-content-between align-items-center mb-2">
-                                <span class="text-muted small">Discount</span>
-                                <div class="d-flex gap-2 align-items-center">
-                                    <input type="number"
-                                        class="form-control form-control-sm w-25 text-end border-0 bg-white shadow-sm"
-                                        id="summaryDiscount" value="0" oninput="calculateDiscount('amt')">
-                                    <input type="number"
-                                        class="form-control form-control-sm w-25 text-end border-0 bg-white shadow-sm"
-                                        id="summaryDiscountPerc" value="0" placeholder="%"
-                                        oninput="calculateDiscount('perc')">
+                            <div class="pos-discount-row mb-2">
+                                <span class="pos-discount-heading">Discount</span>
+                                <div class="pos-discount-fields">
+                                    <div class="pos-discount-control">
+                                        <label for="summaryDiscount">Amount (₹)</label>
+                                        <input type="number"
+                                            class="form-control form-control-sm text-end border-0 bg-white shadow-sm"
+                                            id="summaryDiscount" value="0" oninput="calculateDiscount('amt')">
+                                    </div>
+                                    <div class="pos-discount-control">
+                                        <label for="summaryDiscountPerc">Percentage (%)</label>
+                                        <input type="number"
+                                            class="form-control form-control-sm text-end border-0 bg-white shadow-sm"
+                                            id="summaryDiscountPerc" value="0" oninput="calculateDiscount('perc')">
+                                    </div>
                                 </div>
                             </div>
                             <hr class="opacity-10">
                             <div class="d-flex justify-content-between mb-2">
                                 <span class="text-muted small">Round Off</span>
                                 <span class="fw-bold small" id="summaryRoundOff">0.00</span>
-                            </div>
-                            <hr class="opacity-10">
-                            <div class="d-flex justify-content-between align-items-center">
-                                <span class="h6 fw-bold mb-0">Total Payable</span>
-                                <span class="h3 fw-bold text-success mb-0" id="summaryGrandTotal">0.00</span>
                             </div>
                         </div>
 
@@ -287,13 +273,23 @@
                                 <i class="fas fa-eraser me-1"></i> Clear
                             </button>
                             {% endif %}
-                            <button class="btn btn-success btn-lg py-3 fw-bold rounded-4 shadow-sm m-0" style="flex: 2;" onclick="completeOrder()">
-                                <i class="fas fa-check-circle me-2"></i> COMPLETE & PRINT
-                            </button>
                         </div>
                     </div>
                 </div>
             </div>
+        </div>
+    </div>
+
+    <div class="pos-checkout-dock" role="region" aria-label="Bill total and save action">
+        <div class="pos-checkout-dock-inner">
+            <div class="pos-dock-total">
+                <span class="pos-dock-label">TOTAL PAYABLE</span>
+                <span class="pos-dock-amount" aria-live="polite" aria-atomic="true"><span aria-hidden="true">₹</span><span id="summaryGrandTotal">0.00</span></span>
+            </div>
+            <button type="button" class="btn btn-success btn-lg pos-dock-submit" onclick="completeOrder()">
+                <span><i class="fas fa-check-circle me-2"></i>{% if edit_data %}UPDATE BILL{% else %}SAVE BILL{% endif %}</span>
+                <kbd class="pos-dock-shortcut">F12</kbd>
+            </button>
         </div>
     </div>
 </div>
@@ -483,6 +479,60 @@
                 <button type="button" class="btn btn-primary rounded-pill px-4" id="nextStepBtn">Scan & Next</button>
                 <button type="button" class="btn btn-success rounded-pill px-4 d-none" id="applyCartBtn">Apply to Cart</button>
             </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="quickAddDoctorModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable">
+        <div class="modal-content border-0 shadow-lg rounded-4">
+            <form id="quickAddDoctorForm">
+                <div class="modal-header border-0 pb-0">
+                    <h5 class="modal-title fw-bold"><i class="fas fa-user-md me-2 text-primary"></i>Add Doctor</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="row g-3">
+                        <div class="col-12">
+                            <label for="quickDoctorName" class="form-label fw-semibold">Doctor name <span class="text-danger">*</span></label>
+                            <input type="text" id="quickDoctorName" class="form-control" maxlength="200" required autocomplete="off">
+                        </div>
+                        <div class="col-md-6">
+                            <label for="quickDoctorPhone" class="form-label fw-semibold">Phone</label>
+                            <input type="tel" id="quickDoctorPhone" class="form-control" maxlength="20" autocomplete="off">
+                        </div>
+                        <div class="col-md-6">
+                            <label for="quickDoctorEmail" class="form-label fw-semibold">Email</label>
+                            <input type="email" id="quickDoctorEmail" class="form-control" maxlength="254" autocomplete="off">
+                        </div>
+                        <div class="col-md-6">
+                            <label for="quickDoctorQualification" class="form-label fw-semibold">Qualification</label>
+                            <input type="text" id="quickDoctorQualification" class="form-control" maxlength="120">
+                        </div>
+                        <div class="col-md-6">
+                            <label for="quickDoctorSpecialization" class="form-label fw-semibold">Specialization</label>
+                            <input type="text" id="quickDoctorSpecialization" class="form-control" maxlength="200">
+                        </div>
+                        <div class="col-md-6">
+                            <label for="quickDoctorCommission" class="form-label fw-semibold">Doctor commission (%)</label>
+                            <input type="number" id="quickDoctorCommission" class="form-control" min="0" max="100" step="0.01" value="0">
+                        </div>
+                        <div class="col-md-6 d-flex align-items-end">
+                            <div class="form-check mb-2">
+                                <input type="checkbox" id="quickDoctorDefault" class="form-check-input">
+                                <label for="quickDoctorDefault" class="form-check-label fw-semibold">Set as default doctor</label>
+                            </div>
+                        </div>
+                    </div>
+                    <div id="quickDoctorError" class="text-danger small mt-2" role="alert" hidden></div>
+                </div>
+                <div class="modal-footer border-0 pt-0">
+                    <button type="button" class="btn btn-light rounded-pill px-3" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" id="quickDoctorSubmit" class="btn btn-primary rounded-pill px-3">
+                        <i class="fas fa-plus me-1"></i>Create Doctor
+                    </button>
+                </div>
+            </form>
         </div>
     </div>
 </div>
@@ -822,8 +872,10 @@
         editData: {% if edit_data %}{{ edit_data|safe }}{% else %}null{% endif %},
         nextInvoiceNumber: "{% if next_invoice_number %}{{ next_invoice_number }}{% endif %}",
         defaultDoctorName: "{% if default_doctor %}{{ default_doctor.name|escapejs }}{% endif %}",
+        doctorApiUrl: "{% url 'doctor_api' %}",
+        patientSearchUrl: "{% url 'pos_patient_search_api' %}",
         csrfToken: '{{ csrf_token }}'
     };
 </script>
-<script src="{% static 'js/sales/pos.js' %}?v=2.2.0"></script>
+<script src="{% static 'js/sales/pos.js' %}?v=2.8.1"></script>
 {% endblock %}

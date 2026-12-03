@@ -31,8 +31,309 @@
 
     const pharmacyInfo = window.POS_CONFIG?.pharmacyInfo || {};
     const tenantCity = window.POS_CONFIG?.tenantCity || "";
+    let defaultDoctorName = window.POS_CONFIG?.defaultDoctorName || "";
 
     const printSetup = window.POS_CONFIG?.printSetup || {};
+    const PATIENT_NAME_DIRECTORY_TTL_MS = 2 * 24 * 60 * 60 * 1000;
+    const patientNameDirectoryStorageKey =
+        `easypharma:patient-names:v1:${window.POS_CONFIG?.tenantId || 'unknown'}`;
+    let patientNameDirectory = [];
+    let patientNameDirectoryReady = false;
+    let pendingPatientNames = [];
+
+    function normalizePatientNames(names) {
+        const uniqueNames = new Map();
+        names.forEach((value) => {
+            const name = typeof value === 'string' ? value.trim() : '';
+            if (name && !uniqueNames.has(name.toLowerCase())) {
+                uniqueNames.set(name.toLowerCase(), name);
+            }
+        });
+        return Array.from(uniqueNames.values());
+    }
+
+    function storePatientNameDirectory(names) {
+        patientNameDirectory = normalizePatientNames([...names, ...pendingPatientNames]);
+        pendingPatientNames = [];
+        patientNameDirectoryReady = true;
+        try {
+            window.localStorage.setItem(patientNameDirectoryStorageKey, JSON.stringify({
+                names: patientNameDirectory,
+                expiresAt: Date.now() + PATIENT_NAME_DIRECTORY_TTL_MS,
+            }));
+        } catch (error) {
+            console.warn('Unable to cache patient names in this browser.', error);
+        }
+    }
+
+    function loadPatientNameDirectory() {
+        try {
+            const serialized = window.localStorage.getItem(patientNameDirectoryStorageKey);
+            if (!serialized) return false;
+
+            const cached = JSON.parse(serialized);
+            if (
+                !cached ||
+                !Array.isArray(cached.names) ||
+                !Number.isFinite(cached.expiresAt) ||
+                cached.expiresAt <= Date.now()
+            ) {
+                window.localStorage.removeItem(patientNameDirectoryStorageKey);
+                return false;
+            }
+
+            patientNameDirectory = normalizePatientNames(cached.names);
+            patientNameDirectoryReady = true;
+            return true;
+        } catch (error) {
+            console.warn('Unable to read cached patient names from this browser.', error);
+            return false;
+        }
+    }
+
+    function primePatientNameDirectory() {
+        if (loadPatientNameDirectory()) return;
+
+        const searchUrl = window.POS_CONFIG?.patientSearchUrl || '/api/pos/patient-search/';
+        fetch(`${searchUrl}?directory=1`)
+            .then((response) => {
+                if (!response.ok) {
+                    throw new Error(`Patient directory request failed with status ${response.status}`);
+                }
+                return response.json();
+            })
+            .then((data) => {
+                if (!Array.isArray(data.names)) {
+                    throw new Error('Patient directory response did not contain a names list.');
+                }
+                storePatientNameDirectory(data.names);
+            })
+            .catch((error) => {
+                console.warn('Unable to preload patient names.', error);
+            });
+    }
+
+    function rememberPatientName(value) {
+        const name = typeof value === 'string' ? value.trim() : '';
+        if (!name) return;
+        if (!patientNameDirectoryReady) {
+            pendingPatientNames.push(name);
+            return;
+        }
+        storePatientNameDirectory([...patientNameDirectory, name]);
+    }
+
+    function initializePatientAutocomplete() {
+        const input = document.getElementById('patientName');
+        const list = document.getElementById('patientNameSuggestions');
+        const addressInput = document.getElementById('patientAddress');
+        const phoneInput = document.getElementById('patientPhone');
+        if (!input || !list) return;
+
+        primePatientNameDirectory();
+
+        let debounceTimer = null;
+        let requestSequence = 0;
+        let searchController = null;
+        let cachedQuery = '';
+        let cachedPatients = [];
+        let cachedHasMore = false;
+        let lastTypedQuery = '';
+        let suggestions = [];
+        let activeIndex = -1;
+
+        function closeSuggestions() {
+            list.hidden = true;
+            list.replaceChildren();
+            input.setAttribute('aria-expanded', 'false');
+            input.removeAttribute('aria-activedescendant');
+            suggestions = [];
+            activeIndex = -1;
+        }
+
+        function showMessage(message) {
+            const messageElement = document.createElement('div');
+            messageElement.className = 'patient-suggestion-message';
+            messageElement.textContent = message;
+            list.replaceChildren(messageElement);
+            list.hidden = false;
+            input.setAttribute('aria-expanded', 'true');
+            input.removeAttribute('aria-activedescendant');
+        }
+
+        function setActiveSuggestion(index) {
+            activeIndex = index;
+            const buttons = list.querySelectorAll('.patient-suggestion-item');
+            buttons.forEach((button, buttonIndex) => {
+                const isActive = buttonIndex === activeIndex;
+                button.classList.toggle('active', isActive);
+                button.setAttribute('aria-selected', String(isActive));
+            });
+            const activeButton = buttons[activeIndex];
+            if (activeButton) {
+                input.setAttribute('aria-activedescendant', activeButton.id);
+                activeButton.scrollIntoView({ block: 'nearest' });
+            } else {
+                input.removeAttribute('aria-activedescendant');
+            }
+        }
+
+        function selectSuggestion(patient) {
+            input.value = patient.name;
+            if (addressInput) addressInput.value = patient.address || tenantCity;
+            if (phoneInput) phoneInput.value = patient.phone || '';
+            input.classList.remove('is-invalid');
+            if (addressInput) addressInput.classList.remove('is-invalid');
+            closeSuggestions();
+
+            [input, addressInput, phoneInput].filter(Boolean).forEach((field) => {
+                field.dispatchEvent(new Event('change', { bubbles: true }));
+            });
+        }
+
+        function renderSuggestions(patients) {
+            suggestions = patients;
+            activeIndex = -1;
+            list.replaceChildren();
+
+            if (!suggestions.length) {
+                showMessage('No saved patient found. Continue entering a new name.');
+                return;
+            }
+
+            suggestions.forEach((patient, index) => {
+                const option = document.createElement('button');
+                option.type = 'button';
+                option.id = `patient-suggestion-${index}`;
+                option.className = 'patient-suggestion-item';
+                option.setAttribute('role', 'option');
+                option.setAttribute('aria-selected', 'false');
+
+                const name = document.createElement('span');
+                name.className = 'patient-suggestion-name';
+                name.textContent = patient.name;
+                option.appendChild(name);
+
+                const metaText = [patient.phone, patient.address].filter(Boolean).join(' · ');
+                if (metaText) {
+                    const meta = document.createElement('span');
+                    meta.className = 'patient-suggestion-meta';
+                    meta.textContent = metaText;
+                    option.appendChild(meta);
+                }
+
+                option.addEventListener('mousedown', (event) => event.preventDefault());
+                option.addEventListener('click', () => selectSuggestion(patient));
+                list.appendChild(option);
+            });
+
+            list.hidden = false;
+            input.setAttribute('aria-expanded', 'true');
+        }
+
+        input.addEventListener('input', () => {
+            window.clearTimeout(debounceTimer);
+            const query = input.value.trim();
+            const sequence = ++requestSequence;
+            const normalizedQuery = query.toLowerCase();
+            if (!normalizedQuery.startsWith(lastTypedQuery.toLowerCase())) {
+                cachedQuery = '';
+                cachedPatients = [];
+                cachedHasMore = false;
+            }
+            lastTypedQuery = query;
+            if (searchController) {
+                searchController.abort();
+                searchController = null;
+            }
+            suggestions = [];
+            activeIndex = -1;
+            if (query.length < 2) {
+                closeSuggestions();
+                return;
+            }
+
+            if (patientNameDirectory.length > 0) {
+                const localMatches = patientNameDirectory
+                    .filter((name) => name.toLowerCase().startsWith(normalizedQuery))
+                    .slice(0, 10)
+                    .map((name) => ({ name }));
+                cachedQuery = query;
+                cachedPatients = localMatches;
+                cachedHasMore = false;
+                renderSuggestions(localMatches);
+                return;
+            }
+
+            const normalizedCachedQuery = cachedQuery.toLowerCase();
+            if (
+                cachedQuery &&
+                normalizedQuery.startsWith(normalizedCachedQuery) &&
+                !cachedHasMore
+            ) {
+                renderSuggestions(cachedPatients.filter((patient) =>
+                    patient.name.toLowerCase().startsWith(normalizedQuery)
+                ));
+                return;
+            }
+
+            showMessage('Searching saved patients…');
+            debounceTimer = window.setTimeout(async () => {
+                const controller = new AbortController();
+                searchController = controller;
+                try {
+                    const searchUrl = window.POS_CONFIG?.patientSearchUrl || '/api/pos/patient-search/';
+                    const response = await fetch(
+                        `${searchUrl}?q=${encodeURIComponent(query)}`,
+                        { signal: controller.signal },
+                    );
+                    if (!response.ok) {
+                        throw new Error(`Patient search failed with status ${response.status}`);
+                    }
+                    const data = await response.json();
+                    if (sequence !== requestSequence || input.value.trim() !== query) return;
+                    cachedQuery = query;
+                    cachedPatients = Array.isArray(data.patients) ? data.patients : [];
+                    cachedHasMore = Boolean(data.has_more);
+                    renderSuggestions(cachedPatients);
+                } catch (error) {
+                    if (sequence !== requestSequence || error.name === 'AbortError') return;
+                    console.error('Unable to load saved patient suggestions.', error);
+                    showMessage('Unable to load saved patients. You can still enter a new name.');
+                } finally {
+                    if (searchController === controller) searchController = null;
+                }
+            }, 220);
+        });
+
+        input.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape' && !list.hidden) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                closeSuggestions();
+                return;
+            }
+            if (!suggestions.length) return;
+
+            if (event.key === 'ArrowDown') {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                setActiveSuggestion((activeIndex + 1) % suggestions.length);
+            } else if (event.key === 'ArrowUp') {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                setActiveSuggestion((activeIndex - 1 + suggestions.length) % suggestions.length);
+            } else if (event.key === 'Enter') {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                selectSuggestion(suggestions[activeIndex >= 0 ? activeIndex : 0]);
+            }
+        });
+
+        document.addEventListener('click', (event) => {
+            if (!input.parentElement.contains(event.target)) closeSuggestions();
+        });
+    }
 
     function getCookie(name) {
         let cookieValue = null;
@@ -83,6 +384,112 @@
             setTimeout(() => toast.remove(), 500);
         }, 4000);
     }
+
+    function initializeDoctorQuickAdd() {
+        const form = document.getElementById('quickAddDoctorForm');
+        const nameInput = document.getElementById('quickDoctorName');
+        const phoneInput = document.getElementById('quickDoctorPhone');
+        const emailInput = document.getElementById('quickDoctorEmail');
+        const qualificationInput = document.getElementById('quickDoctorQualification');
+        const specializationInput = document.getElementById('quickDoctorSpecialization');
+        const commissionInput = document.getElementById('quickDoctorCommission');
+        const defaultInput = document.getElementById('quickDoctorDefault');
+        const errorElement = document.getElementById('quickDoctorError');
+        const submitButton = document.getElementById('quickDoctorSubmit');
+        const doctorInput = document.getElementById('doctorName');
+        const doctorList = document.getElementById('doctorList');
+        const modalElement = document.getElementById('quickAddDoctorModal');
+        if (
+            !form || !nameInput || !phoneInput || !emailInput || !qualificationInput ||
+            !specializationInput || !commissionInput || !defaultInput || !errorElement ||
+            !submitButton || !doctorInput || !doctorList || !modalElement
+        ) return;
+
+        form.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            const name = nameInput.value.trim();
+            if (!name) {
+                nameInput.reportValidity();
+                return;
+            }
+
+            errorElement.hidden = true;
+            errorElement.textContent = '';
+            const existingDoctor = Array.from(doctorList.options).find(
+                (option) => option.value.trim().toLowerCase() === name.toLowerCase()
+            );
+            if (existingDoctor) {
+                doctorInput.value = existingDoctor.value;
+                doctorInput.dispatchEvent(new Event('input', { bubbles: true }));
+                doctorInput.dispatchEvent(new Event('change', { bubbles: true }));
+                if (typeof saveCurrentState === 'function') {
+                    saveCurrentState();
+                    savePosDraft();
+                }
+                bootstrap.Modal.getOrCreateInstance(modalElement).hide();
+                form.reset();
+                showToast('Doctor already exists and has been selected.', 'info');
+                return;
+            }
+
+            submitButton.disabled = true;
+            try {
+                const config = window.POS_CONFIG || {};
+                const doctorData = {
+                    name,
+                    phone: phoneInput.value.trim(),
+                    email: emailInput.value.trim(),
+                    qualification: qualificationInput.value.trim(),
+                    specialization: specializationInput.value.trim(),
+                    doctor_commission: commissionInput.value || '0',
+                    is_default: defaultInput.checked
+                };
+                const response = await fetch(config.doctorApiUrl, {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRFToken': config.csrfToken || ''
+                    },
+                    body: JSON.stringify(doctorData)
+                });
+                const result = await response.json();
+                if (!response.ok || !result.success) {
+                    throw new Error(result.error || 'Unable to create doctor.');
+                }
+
+                const option = document.createElement('option');
+                option.value = name;
+                doctorList.appendChild(option);
+                doctorInput.value = name;
+                if (doctorData.is_default) {
+                    defaultDoctorName = name;
+                    window.POS_CONFIG.defaultDoctorName = name;
+                }
+                doctorInput.dispatchEvent(new Event('input', { bubbles: true }));
+                doctorInput.dispatchEvent(new Event('change', { bubbles: true }));
+                if (typeof saveCurrentState === 'function') {
+                    saveCurrentState();
+                    savePosDraft();
+                }
+
+                bootstrap.Modal.getOrCreateInstance(modalElement).hide();
+                form.reset();
+                showToast('Doctor created and selected.', 'success');
+            } catch (error) {
+                errorElement.textContent = error.message || 'Unable to create doctor.';
+                errorElement.hidden = false;
+            } finally {
+                submitButton.disabled = false;
+            }
+        });
+
+        modalElement.addEventListener('hidden.bs.modal', () => {
+            errorElement.hidden = true;
+            errorElement.textContent = '';
+        });
+    }
+
     // ── Bill Number Badge ──
     function updateBillNumberDisplay() {
         const badge = document.getElementById('runningBillNumber');
@@ -100,6 +507,8 @@
     // Check if ?mode=counter is present in URL
     document.addEventListener('DOMContentLoaded', () => {
         updateBillNumberDisplay();
+        initializePatientAutocomplete();
+        initializeDoctorQuickAdd();
         
         // ── Patient details Enter key navigation ──
         const navigationOrder = [
@@ -201,7 +610,7 @@
         document.getElementById('patientName').value = "";
         document.getElementById('patientAddress').value = tenantCity;
         document.getElementById('patientPhone').value = "";
-        document.getElementById('doctorName').value = window.POS_CONFIG?.defaultDoctorName || "";
+        document.getElementById('doctorName').value = defaultDoctorName;
 
         document.getElementById('patientName').readOnly = false;
         document.getElementById('patientAddress').readOnly = false;
@@ -213,7 +622,7 @@
 
     // Keyboard Shortcuts
     document.addEventListener('keydown', (e) => {
-        const results = document.querySelectorAll('.batch-item');
+        const results = getSearchNavigationItems();
 
         // Close H1/Narcotic alert modal on Enter
         const h1ModalEl = document.getElementById('h1AlertModal');
@@ -231,9 +640,8 @@
             }
 
             if (!resultsDiv.classList.contains('d-none')) {
-                resultsDiv.classList.add('d-none');
+                closeSearchResults();
                 searchInput.value = '';
-                searchSelectedIndex = -1;
                 return;
             }
 
@@ -255,21 +663,30 @@
             e.preventDefault(); document.getElementById('productSearch').focus();
         }
 
-        if (e.key === 'ArrowDown' && !resultsDiv.classList.contains('d-none')) {
+        if (e.key === 'ArrowDown' && document.activeElement === searchInput &&
+            !resultsDiv.classList.contains('d-none') && results.length > 0) {
             e.preventDefault();
             searchSelectedIndex = Math.min(searchSelectedIndex + 1, results.length - 1);
             updateSearchSelection();
         }
 
-        if (e.key === 'ArrowUp' && !resultsDiv.classList.contains('d-none')) {
+        if (e.key === 'ArrowUp' && document.activeElement === searchInput &&
+            !resultsDiv.classList.contains('d-none') && results.length > 0) {
             e.preventDefault();
             searchSelectedIndex = Math.max(searchSelectedIndex - 1, 0);
             updateSearchSelection();
         }
 
-        if (e.key === 'Enter' && searchSelectedIndex > -1 && !resultsDiv.classList.contains('d-none')) {
+        if (e.key === 'Enter' && document.activeElement === searchInput &&
+            searchSelectedIndex > -1 && !resultsDiv.classList.contains('d-none')) {
             e.preventDefault();
-            results[searchSelectedIndex].querySelector('.add-btn').click();
+            const selectedResult = results[searchSelectedIndex];
+            if (selectedResult?.classList.contains('batch-toggle-btn')) {
+                selectedResult.click();
+            } else {
+                const addButton = selectedResult?.querySelector('.add-btn');
+                if (addButton) addButton.click();
+            }
         }
 
         if (e.key === 'F12') { e.preventDefault(); completeOrder(); }
@@ -493,20 +910,32 @@
     }
 
     function updateSearchSelection() {
-        const results = document.querySelectorAll('.batch-item');
+        const results = getSearchNavigationItems();
         results.forEach((el, idx) => {
-            if (idx === searchSelectedIndex) {
-                el.classList.add('selected-batch');
-                el.scrollIntoView({ block: 'nearest' });
-            } else {
-                el.classList.remove('selected-batch');
-            }
+            const selected = idx === searchSelectedIndex;
+            const isBatch = el.classList.contains('batch-item');
+            el.classList.toggle('selected-batch', selected && isBatch);
+            el.classList.toggle('selected-search-action', selected && !isBatch);
+            if (isBatch) el.setAttribute('aria-selected', String(selected));
+            if (selected) el.scrollIntoView({ block: 'nearest' });
         });
     }
 
     // Product Search — In-Memory Master Store & Ultra-Fast Local Cache
     const searchInput = document.getElementById('productSearch');
     const resultsDiv = document.getElementById('searchResults');
+
+    function closeSearchResults() {
+        resultsDiv.classList.add('d-none');
+        searchInput.setAttribute('aria-expanded', 'false');
+        searchSelectedIndex = -1;
+    }
+
+    function getSearchNavigationItems() {
+        return resultsDiv.querySelectorAll(
+            '.batch-item:not(.d-none):not(.batch-expired), .batch-toggle-btn'
+        );
+    }
 
     let _posSearchCache = {};           // query → API data
     let _posDebounceTimer = null;       // debounce handle
@@ -523,6 +952,22 @@
     function getTenantStorageKey(baseKey) {
         const tId = getTenantId();
         return tId ? `${baseKey}_${tId}` : baseKey;
+    }
+
+    function formatBatchNumber(value) {
+        const batchNumber = String(value ?? '').trim();
+        const scientificMatch = batchNumber.match(/^(\d+)(?:\.(\d+))?[eE]\+?(\d+)$/);
+        if (!scientificMatch) return batchNumber || '—';
+
+        const whole = scientificMatch[1];
+        const fraction = scientificMatch[2] || '';
+        const digits = whole + fraction;
+        const decimalPosition = whole.length + Number(scientificMatch[3]);
+        if (!Number.isSafeInteger(decimalPosition) || decimalPosition < digits.length || decimalPosition > 100) {
+            return batchNumber;
+        }
+
+        return digits + '0'.repeat(decimalPosition - digits.length);
     }
 
     function compactProduct(p) {
@@ -667,10 +1112,6 @@
                             await store.setItem('all_products', products);
                         } catch (e) {}
                     }
-                    if (searchInput && searchInput.value.trim().length === 0) {
-                        const active = _posProductMemoryStore.filter(p => !p.out_of_stock && p.batches?.length > 0);
-                        renderSearchResults({ results: (active.length > 0 ? active : _posProductMemoryStore).slice(0, 35) });
-                    }
                 }
             }
         } catch (err) {
@@ -774,31 +1215,22 @@
     }
     window.clearPosSearchCache = clearPosSearchCache;
 
-    async function showDefaultProducts() {
+    async function preloadTenantProducts() {
         try {
-            // 1. Instant display from in-memory / localStorage (0ms)
-            if (_posProductMemoryStore && _posProductMemoryStore.length > 0) {
-                const active = _posProductMemoryStore.filter(p => !p.out_of_stock && p.batches?.length > 0);
-                renderSearchResults({ results: (active.length > 0 ? active : _posProductMemoryStore).slice(0, 35) });
-            } else {
-                // Try localforage if localStorage was uninitialized
-                if (typeof localforage !== 'undefined') {
-                    try {
-                        const store = localforage.createInstance({ name: 'ep_product_cache' });
-                        const cached = await store.getItem('pos_products');
-                        if (Array.isArray(cached) && cached.length > 0) {
-                            setPosProductMemoryStore(cached);
-                            saveTenantBatchProductsToLocalStorage(cached);
-                            renderSearchResults({ results: _posProductMemoryStore.slice(0, 35) });
-                        }
-                    } catch (e) {}
-                }
+            if (_posProductMemoryStore.length === 0 && typeof localforage !== 'undefined') {
+                try {
+                    const store = localforage.createInstance({ name: 'ep_product_cache' });
+                    const cached = await store.getItem('pos_products');
+                    if (Array.isArray(cached) && cached.length > 0) {
+                        setPosProductMemoryStore(cached);
+                        saveTenantBatchProductsToLocalStorage(cached);
+                    }
+                } catch (e) {}
             }
 
-            // 2. Concurrently fetch all batchwise products in background
             syncTenantBatchProductsFromServer();
         } catch (err) {
-            console.error('[POS] Failed to load default products', err);
+            console.error('[POS] Failed to preload products', err);
         }
     }
 
@@ -821,13 +1253,14 @@
                         </button>
                     </div>`;
                 resultsDiv.classList.remove('d-none');
+                searchInput.setAttribute('aria-expanded', 'true');
                 return;
             }
 
             products.forEach(product => {
                 if (!product) return;
                 const productGroup = document.createElement('div');
-                productGroup.className = 'list-group-item p-3 border-bottom bg-white';
+                productGroup.className = 'list-group-item p-3 border-bottom bg-white product-search-result';
 
                 const prodName = product.name || product.product_name || 'Unnamed Product';
                 const prodContent = product.content || product.salt || '';
@@ -872,9 +1305,10 @@
                 }
 
                 let batchesHtml = '';
-                batches.forEach(b => {
+                batches.forEach((b, batchPosition) => {
                     const price = Number(b.price || b.sale_price || b.mrp || 0);
                     const batchNo = b.batch_no || b.batch_number || '—';
+                    const batchNoDisplay = formatBatchNumber(batchNo);
                     const batchId = b.batch_id || b.id || 0;
                     const expiry = b.expiry || b.expiry_date || '—';
                     const stock = Number(b.stock !== undefined ? b.stock : (b.current_quantity !== undefined ? b.current_quantity : 0));
@@ -899,15 +1333,16 @@
                         ? `<button type="button" class="btn btn-danger btn-sm ms-3 px-3 rounded-pill fw-bold" onclick="alert('Item is EXPIRED and CANNOT be sold!')"><i class="fas fa-ban me-1"></i>Expired</button>`
                         : `<button type="button" class="btn btn-primary btn-sm ms-3 px-3 rounded-pill fw-bold add-btn" 
                             onclick='addToCart(${itemData})'>+ ADD</button>`;
+                    const collapsedClass = batchPosition >= 2 ? 'd-none' : '';
 
                     batchesHtml += `
-                    <div class="d-flex justify-content-between align-items-center mt-2 p-3 rounded ${bgClass} border-start border-4 ${borderClass} batch-item" data-batch-index="${batchIndex++}" ${expired ? 'style="background-color: rgba(220, 53, 69, 0.08) !important; border-color: #dc3545 !important;"' : ''}>
+                    <div class="d-flex justify-content-between align-items-center mt-2 p-3 rounded ${bgClass} border-start border-4 ${borderClass} batch-item ${expired ? 'batch-expired' : ''} ${collapsedClass}" data-batch-index="${batchIndex++}" aria-selected="false" ${expired ? 'style="background-color: rgba(220, 53, 69, 0.08) !important; border-color: #dc3545 !important;"' : ''}>
                         <div class="d-flex align-items-center flex-grow-1" style="min-width: 0;">
                             <!-- Price & Batch -->
                             <div class="d-flex flex-column justify-content-center" style="min-width: 140px;">
                                 <div class="fw-extrabold text-primary fs-5" style="font-family: 'JetBrains Mono', monospace; font-weight: 800;">₹${price.toFixed(2)}</div>
                                 <div class="mt-1">
-                                    <span class="badge ${expired ? 'bg-danger text-white' : 'bg-white text-dark'} border px-2 py-1" style="font-size: 0.78rem; font-family: 'JetBrains Mono', monospace;">B: ${batchNo}</span>
+                                    <span class="badge ${expired ? 'bg-danger text-white' : 'bg-white text-dark'} border px-2 py-1 batch-number-value" style="font-size: 0.78rem; font-family: 'JetBrains Mono', monospace;">B: ${batchNoDisplay}</span>
                                 </div>
                             </div>
                             
@@ -933,6 +1368,10 @@
                 });
 
                 const safeNameForSub = prodName.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+                const hiddenBatchCount = Math.max(0, batches.length - 2);
+                const batchToggle = hiddenBatchCount > 0
+                    ? `<button type="button" class="btn btn-link batch-toggle-btn px-1 pt-2" aria-expanded="false" data-hidden-count="${hiddenBatchCount}"><i class="fas fa-chevron-down me-1"></i>Show ${hiddenBatchCount} more batch${hiddenBatchCount === 1 ? '' : 'es'}</button>`
+                    : '';
                 productGroup.innerHTML = `
                     <div class="d-flex justify-content-between align-items-start mb-1">
                         <div>
@@ -949,14 +1388,46 @@
                         </div>
                     </div>
                     <div class="batch-list">${batchesHtml}</div>
+                    ${batchToggle}
                 `;
                 resultsDiv.appendChild(productGroup);
             });
             resultsDiv.classList.remove('d-none');
+            searchInput.setAttribute('aria-expanded', 'true');
         } catch (renderErr) {
             console.error('[POS] Error in renderSearchResults:', renderErr);
         }
     }
+
+    resultsDiv.addEventListener('click', (event) => {
+        const toggleButton = event.target.closest('.batch-toggle-btn');
+        if (!toggleButton) return;
+
+        const productGroup = toggleButton.closest('.product-search-result');
+        const batches = productGroup?.querySelectorAll('.batch-item') || [];
+        const isExpanded = toggleButton.getAttribute('aria-expanded') === 'true';
+        batches.forEach((batch, index) => {
+            if (index >= 2) batch.classList.toggle('d-none', isExpanded);
+        });
+
+        const expanded = !isExpanded;
+        const hiddenCount = Number(toggleButton.dataset.hiddenCount) || 0;
+        toggleButton.setAttribute('aria-expanded', String(expanded));
+        toggleButton.innerHTML = expanded
+            ? '<i class="fas fa-chevron-up me-1"></i>Show fewer batches'
+            : `<i class="fas fa-chevron-down me-1"></i>Show ${hiddenCount} more batch${hiddenCount === 1 ? '' : 'es'}`;
+        if (expanded) {
+            const firstRevealedBatch = Array.from(productGroup.querySelectorAll('.batch-item'))
+                .slice(2)
+                .find(batch => !batch.classList.contains('batch-expired'));
+            searchSelectedIndex = firstRevealedBatch
+                ? Array.from(getSearchNavigationItems()).indexOf(firstRevealedBatch)
+                : -1;
+        } else {
+            searchSelectedIndex = -1;
+        }
+        updateSearchSelection();
+    });
 
     let _currentSearchSeq = 0;
 
@@ -964,7 +1435,7 @@
         const query = e.target.value.trim();
         if (query.length < 1) { 
             clearTimeout(_posDebounceTimer);
-            showDefaultProducts();
+            closeSearchResults();
             return; 
         }
 
@@ -982,15 +1453,18 @@
             if (!localMatches || localMatches.length === 0) {
                 if (typeof OfflineSync !== 'undefined') {
                     OfflineSync.searchOfflineProducts(query, 'pos').then(res => {
-                        if (res && res.length > 0) renderSearchResults(res);
-                        else {
+                        if (res && res.length > 0) {
+                            renderSearchResults(res);
+                        } else {
                             resultsDiv.innerHTML = '<div class="p-3 text-center text-muted small"><i class="fas fa-search me-1"></i>No matching medicine found offline.</div>';
                             resultsDiv.classList.remove('d-none');
+                            searchInput.setAttribute('aria-expanded', 'true');
                         }
                     }).catch(() => {});
                 } else {
                     resultsDiv.innerHTML = '<div class="p-3 text-center text-muted small"><i class="fas fa-search me-1"></i>No matching medicine found offline.</div>';
                     resultsDiv.classList.remove('d-none');
+                    searchInput.setAttribute('aria-expanded', 'true');
                 }
             }
             return;
@@ -1041,25 +1515,25 @@
 
     searchInput.addEventListener('focus', () => {
         if (searchInput.value.trim().length === 0) {
-            showDefaultProducts();
+            closeSearchResults();
         }
     });
 
     document.addEventListener('click', (e) => {
         if (!searchInput.contains(e.target) && !resultsDiv.contains(e.target)) {
-            resultsDiv.classList.add('d-none');
+            closeSearchResults();
         }
     });
 
-    // Load default products on load
+    // Preload the local POS catalog without opening search results.
     window.addEventListener('load', () => {
-        showDefaultProducts();
+        preloadTenantProducts();
     });
 
     // ── Substitute lookup ──────────────────────────────────────────
     async function openSubstitutes(productId, productName) {
         // Close search dropdown
-        resultsDiv.classList.add('d-none');
+        closeSearchResults();
 
         document.getElementById('subModalSubtitle').textContent = `Substitutes for: ${productName}`;
         document.getElementById('substituteLoader').classList.remove('d-none');
@@ -1154,7 +1628,7 @@
 
     async function openProductHistoryInline(productId, productName) {
         // Close search dropdown to keep it clean
-        resultsDiv.classList.add('d-none');
+        closeSearchResults();
 
         document.getElementById('historyModalProductName').textContent = productName;
         
@@ -1300,7 +1774,7 @@
 
         searchInput.value = '';
 
-        resultsDiv.classList.add('d-none');
+        closeSearchResults();
 
         shouldFocusLastQty = true;
 
@@ -1309,16 +1783,16 @@
 
     function renderCart() {
         const tbody = document.querySelector('#posTable tbody');
+        const table = document.getElementById('posTable');
         const emptyState = document.getElementById('emptyState');
 
         tbody.innerHTML = '';
 
         if (cart.length === 0) {
-
+            table.classList.add('pos-table-empty');
             emptyState.classList.remove('d-none');
-
         } else {
-
+            table.classList.remove('pos-table-empty');
             emptyState.classList.add('d-none');
 
             cart.forEach((item, index) => {
@@ -1330,6 +1804,7 @@
                 const taxAmount = item.price - basePrice;
 
                 const totalTaxAmount = taxAmount * item.quantity;
+                const batchNoDisplay = formatBatchNumber(item.batch_no);
 
                 const tr = document.createElement('tr');
 
@@ -1343,7 +1818,7 @@
 
                     <td>
                         <div class="badge bg-light text-muted x-small">
-                            B: ${item.batch_no}
+                            B: ${batchNoDisplay}
                         </div>
                     </td>
 
@@ -1869,6 +2344,7 @@
                 deductSoldItemsFromPosCache(data.items);
                 const fakeInvoiceId = 'OFFLINE_' + Date.now();
                 await OfflineSync.queueRequest(OfflineSync.salesStore, '/pos/', data, 'Sale saved offline!');
+                rememberPatientName(data.patient_name);
                 
                 // Show offline success modal
                 document.getElementById('successInvoiceNum').textContent = "Pending Sync";
@@ -1937,6 +2413,7 @@
                 const response = await fetch('/pos/', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCookie('csrftoken') }, body: JSON.stringify(data) });
                 const result = await response.json();
                 if (result.success) {
+                    rememberPatientName(data.patient_name);
                     // Update in-memory & offline cache with remaining stock immediately
                     deductSoldItemsFromPosCache(data.items);
                     if (typeof OfflineSync !== 'undefined') {
@@ -2023,6 +2500,7 @@
                     }, { once: true });
                 } else if (result.queued) {
                     // Service Worker queued it offline & update cache stock
+                    rememberPatientName(data.patient_name);
                     deductSoldItemsFromPosCache(data.items);
                     document.getElementById('successInvoiceNum').textContent = "Pending Sync";
                     document.getElementById('btnSuccessPrint').style.display = 'inline-block';
@@ -2099,7 +2577,7 @@
 let bills = [{
     id: Date.now(),
     cart: [],
-    patient: { name: '', address: '', phone: '', doctor: '' },
+    patient: { name: '', address: tenantCity, phone: '', doctor: defaultDoctorName },
     active: true
 }];
 let activeBillIndex = 0;
@@ -2175,7 +2653,7 @@ window.clearPosDraftAndReset = function() {
     bills = [{
         id: Date.now(),
         cart: [],
-        patient: { name: '', address: '', phone: '', doctor: '' },
+        patient: { name: '', address: tenantCity, phone: '', doctor: defaultDoctorName },
         active: true
     }];
     activeBillIndex = 0;
@@ -2217,7 +2695,7 @@ function addNewBill() {
     const newBill = {
         id: Date.now(),
         cart: [],
-        patient: { name: '', address: '', phone: '', doctor: '' },
+        patient: { name: '', address: tenantCity, phone: '', doctor: defaultDoctorName },
         active: true
     };
     bills.push(newBill);
@@ -2244,9 +2722,9 @@ function addNewBill() {
         const bill = bills[index];
         cart = [...bill.cart];
         if (document.getElementById('patientName')) document.getElementById('patientName').value = bill.patient.name || '';
-        if (document.getElementById('patientAddress')) document.getElementById('patientAddress').value = bill.patient.address || '';
+        if (document.getElementById('patientAddress')) document.getElementById('patientAddress').value = bill.patient.address || tenantCity;
         if (document.getElementById('patientPhone')) document.getElementById('patientPhone').value = bill.patient.phone || '';
-        if (document.getElementById('doctorName')) document.getElementById('doctorName').value = bill.patient.doctor || '';
+        if (document.getElementById('doctorName')) document.getElementById('doctorName').value = bill.patient.doctor || defaultDoctorName;
         
         renderCart(); 
     }
@@ -2332,7 +2810,7 @@ function addNewBill() {
         bills = [{
             id: Date.now(),
             cart: [],
-            patient: { name: '', address: '', phone: '', doctor: '' },
+            patient: { name: '', address: tenantCity, phone: '', doctor: defaultDoctorName },
             active: true
         }];
         activeBillIndex = 0;
@@ -2347,7 +2825,7 @@ function addNewBill() {
         const isCounterMode = !document.getElementById('counterSaleBanner').classList.contains('d-none');
         document.getElementById('patientAddress').value = isCounterMode ? 'COUNTER' : tenantCity;
         document.getElementById('patientPhone').value = '';
-        document.getElementById('doctorName').value = '';
+        document.getElementById('doctorName').value = isCounterMode ? 'SELF' : defaultDoctorName;
         document.getElementById('summaryDiscount').value = '0';
         document.getElementById('summaryDiscountPerc').value = '0';
         document.getElementById('patientName').classList.remove('is-invalid');

@@ -162,6 +162,7 @@
 
 /* ── Per-size print dimensions (applied via JS before window.print()) ── */
 body.print-size-a4        #invoicePreview { width:210mm !important; min-height:297mm !important; padding:10mm !important; font-size:9pt; }
+body.print-size-a5        #invoicePreview { width:148.5mm !important; min-height:210mm !important; padding:8mm !important; font-size:8pt; }
 body.print-size-4x6       #invoicePreview { width:101.6mm !important; min-height:152.4mm !important; padding:3mm !important; font-size:8pt; }
 body.print-size-8x4       #invoicePreview { width:203.2mm !important; min-height:101.6mm !important; padding:3mm 4mm !important; font-size:8pt; }
 body.print-size-80mm      #invoicePreview { width:80mm !important; min-height:100mm !important; padding:2mm !important; font-size:7pt; }
@@ -263,13 +264,19 @@ body.print-size-58mm      #invoicePreview { width:58mm !important; min-height:80
           </div>
           <div class="ps-card-body">
             <label class="ps-label">Paper Size</label>
-            <select name="paper_size" class="ps-select mb-4" id="paperSizeSelect">
-              <option value="A4" {% if setup.paper_size == 'A4' %}selected{% endif %}>A4 — Standard Laser / Inkjet</option>
-              <option value="8x4" {% if setup.paper_size == '8x4' %}selected{% endif %}>Epson LX310 — 8" × 4" Dot Matrix (Wide)</option>
-              <option value="4x6" {% if setup.paper_size == '4x6' %}selected{% endif %}>Epson LX310 — 4" × 6" Dot Matrix (Standard Retail Bill)</option>
-              <option value="80mm" {% if setup.paper_size == '80mm' %}selected{% endif %}>80mm — Thermal Printer</option>
-              <option value="58mm" {% if setup.paper_size == '58mm' %}selected{% endif %}>58mm — Mini Thermal</option>
-            </select>
+            <div class="mb-4">
+              <select name="paper_size" class="ps-select" id="paperSizeSelect">
+                <option value="A4" {% if setup.paper_size == 'A4' %}selected{% endif %}>A4 — Standard Laser / Inkjet</option>
+                <option value="A5" {% if setup.paper_size == 'A5' %}selected{% endif %}>A5 — Half A4 Sheet (each copy on its own sheet)</option>
+                <option value="8x4" {% if setup.paper_size == '8x4' %}selected{% endif %}>Epson LX310 — 8" × 4" Dot Matrix (Wide)</option>
+                <option value="4x6" {% if setup.paper_size == '4x6' %}selected{% endif %}>Epson LX310 — 4" × 6" Dot Matrix (Standard Retail Bill)</option>
+                <option value="80mm" {% if setup.paper_size == '80mm' %}selected{% endif %}>80mm — Thermal Printer</option>
+                <option value="58mm" {% if setup.paper_size == '58mm' %}selected{% endif %}>58mm — Mini Thermal</option>
+              </select>
+              <div id="a5PaperHint" class="ps-toggle-sub mt-2 d-none">
+                With duplicate printing enabled, Original and Duplicate each print on a separate A5 sheet.
+              </div>
+            </div>
 
             <label class="ps-label">Top Margin (mm)</label>
             <div class="slider-row mb-4">
@@ -516,6 +523,7 @@ document.getElementById('customFooter').addEventListener('input', function(){
 // ── Paper size config map ──
 const PAPER_SIZES = {
   'A4':   { cssSize: 'A4',           w: '210mm',    h: '297mm',    previewW: '100%',  previewH: '',      fs: '',      lh: '',    pad: '' },
+  'A5':   { cssSize: 'A5',           w: '148.5mm',  h: '210mm',    previewW: '70%',   previewH: '210mm', fs: '8pt',   lh: '1.15', pad: '8mm' },
   '4x6':  { cssSize: '4in 6in',      w: '101.6mm',  h: '152.4mm',  previewW: '380px', previewH: '570px', fs: '11px',  lh: '1.3', pad: '12px' },
   '8x4':  { cssSize: '203.2mm 101.6mm', w: '203.2mm', h: '101.6mm', previewW: '380px', previewH: '180px', fs: '9px',  lh: '1.3', pad: '8px' },
   '80mm': { cssSize: '80mm 200mm',   w: '80mm',     h: '200mm',    previewW: '300px', previewH: '',      fs: '',      lh: '',    pad: '' },
@@ -534,6 +542,7 @@ function injectPageRule(size) {
 function applyPreview(size) {
   const cfg = PAPER_SIZES[size] || PAPER_SIZES['A4'];
   const preview = document.getElementById('invoicePreview');
+  document.getElementById('a5PaperHint').classList.toggle('d-none', size !== 'A5');
   preview.style.width      = cfg.previewW;
   preview.style.maxWidth   = cfg.previewW;
   preview.style.minHeight  = cfg.previewH;

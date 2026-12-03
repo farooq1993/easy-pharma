@@ -1,802 +1,790 @@
 {% extends "includes/base.html" %}
 {% load static %}
 
+{% block title %}Dashboard | {{ pharmacy_name }}{% endblock %}
+
+{% block topbar %}
+<header class="dashboard-topbar">
+    <div class="dashboard-search">
+        <i class="bi bi-search"></i>
+        <input id="dashboardSearch" type="search" placeholder="Search medicine, batch, customer, invoice..." autocomplete="off">
+        <kbd>Ctrl K</kbd>
+    </div>
+    <div class="dashboard-store">
+        <i class="bi bi-shop"></i>
+        <span>{{ pharmacy_name }}</span>
+        {% if pharmacy_city %}<small>{{ pharmacy_city }}{% if pharmacy_state %}, {{ pharmacy_state }}{% endif %}</small>{% endif %}
+    </div>
+    <div class="dashboard-top-actions">
+        <span class="dashboard-date"><i class="bi bi-calendar3"></i>{{ today|date:"D, d M Y" }}</span>
+        <div class="dropdown">
+            <button class="dashboard-icon-button position-relative" data-bs-toggle="dropdown" aria-expanded="false" title="Expiry alerts">
+                <i class="bi bi-bell"></i>
+                {% if near_expiry_count %}<span class="dashboard-notice-dot"></span>{% endif %}
+            </button>
+            <div class="dropdown-menu dropdown-menu-end p-3 shadow-sm dashboard-alert-menu">
+                <strong>Expiry alerts</strong>
+                <p class="small text-muted mb-2">{{ expired_count }} expired · {{ upcoming_expiry_count }} upcoming</p>
+                <a class="btn btn-sm btn-outline-success w-100" href="{% url 'stock_report' %}?filter=near_expiry">Review stock</a>
+            </div>
+        </div>
+        <a class="dashboard-icon-button" href="{% url 'prescription_reminders' %}" title="Help and reminders">
+            <i class="bi bi-question-circle"></i>
+        </a>
+        <div class="dropdown">
+            <button class="dashboard-profile dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">
+                <span class="dashboard-avatar">{{ user_initials }}</span>
+                <span class="dashboard-profile-copy"><strong>{{ user_full_name }}</strong><small>{{ user_role }}</small></span>
+            </button>
+            <ul class="dropdown-menu dropdown-menu-end shadow-sm">
+                <li><h6 class="dropdown-header">{{ user_full_name }} · {{ user_role }}</h6></li>
+                <li><a class="dropdown-item" href="{% url 'utility_home' %}"><i class="bi bi-gear me-2"></i>Settings</a></li>
+                <li><a class="dropdown-item text-danger" href="{% url 'logout' %}"><i class="bi bi-box-arrow-right me-2"></i>Logout</a></li>
+            </ul>
+        </div>
+    </div>
+</header>
+{% endblock topbar %}
+
 {% block content %}
 <style>
-.expiry-item {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 10px 15px;
-    border-bottom: 1px solid #eef2f5;
-    gap: 10px;
-}
-.expired-bg {
-    background-color: rgba(220, 53, 69, 0.07) !important;
-}
-#expiryScrollContainer::-webkit-scrollbar {
-    display: none;
-}
-#expiryScrollContainer {
-    -ms-overflow-style: none;
-    scrollbar-width: none;
-}
-@keyframes tickerVerticalSmooth {
-    0% { transform: translateY(0); }
-    100% { transform: translateY(-50%); }
-}
-.ticker-animated-track {
-    animation: tickerVerticalSmooth 30s linear infinite;
-}
-.ticker-animated-track:hover {
-    animation-play-state: paused;
-}
+    .dashboard-page {
+        --dash-border: #e4eaf3;
+        --dash-muted: #748197;
+        --dash-ink: #17243b;
+        --dash-green: #08a66a;
+        color: var(--dash-ink);
+        padding: 2px 2px 18px;
+    }
+    .dashboard-topbar {
+        min-height: 58px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 18px;
+        padding: 8px 20px;
+        background: #fff;
+        border-bottom: 1px solid var(--dash-border);
+    }
+    .dashboard-search {
+        width: min(390px, 34vw);
+        height: 36px;
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        padding: 0 10px;
+        border: 1px solid #dfe6f0;
+        border-radius: 9px;
+        background: #fbfcff;
+        color: #78859b;
+    }
+    .dashboard-search input {
+        width: 100%;
+        border: 0;
+        outline: 0;
+        background: transparent;
+        color: var(--dash-ink);
+        font-size: 13px;
+    }
+    .dashboard-search kbd {
+        flex: 0 0 auto;
+        padding: 2px 6px;
+        border: 0;
+        border-radius: 5px;
+        background: #eef2f8;
+        color: #506078;
+        font-size: 11px;
+    }
+    .dashboard-store {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 180px;
+        max-width: 300px;
+        padding: 7px 12px;
+        border: 1px solid var(--dash-border);
+        border-radius: 9px;
+        color: #2b3a51;
+        font-size: 13px;
+        font-weight: 700;
+    }
+    .dashboard-store i { color: #445879; font-size: 15px; }
+    .dashboard-store span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .dashboard-store small { overflow: hidden; color: #748197; font-size: 10px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+    .dashboard-top-actions { display: flex; align-items: center; gap: 12px; }
+    .dashboard-date {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        color: #53627a;
+        font-size: 12px;
+        white-space: nowrap;
+    }
+    .dashboard-icon-button {
+        width: 34px;
+        height: 34px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        position: relative;
+        border: 1px solid transparent;
+        border-radius: 50%;
+        background: transparent;
+        color: #57677f;
+        text-decoration: none;
+    }
+    .dashboard-icon-button:hover { background: #f2f6fb; color: #1c7d5b; }
+    .dashboard-notice-dot {
+        position: absolute;
+        top: 5px;
+        right: 5px;
+        width: 8px;
+        height: 8px;
+        border: 1px solid #fff;
+        border-radius: 50%;
+        background: #ef4444;
+    }
+    .dashboard-alert-menu { width: 250px; border: 1px solid var(--dash-border); }
+    .dashboard-profile {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        text-align: left;
+    }
+    .dashboard-profile:after { margin-left: 0; }
+    .dashboard-avatar {
+        width: 32px;
+        height: 32px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 50%;
+        background: #08a66a;
+        color: #fff;
+        font-size: 12px;
+        font-weight: 700;
+    }
+    .dashboard-profile-copy { display: flex; flex-direction: column; line-height: 1.15; }
+    .dashboard-profile-copy strong { font-size: 12px; }
+    .dashboard-profile-copy small { margin-top: 3px; color: var(--dash-muted); font-size: 11px; }
+    .dashboard-heading {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+        margin: 3px 0 12px;
+    }
+    .dashboard-heading h1 { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -.35px; }
+    .dashboard-heading p { margin: 3px 0 0; color: var(--dash-muted); font-size: 13px; }
+    .dashboard-periods {
+        display: flex;
+        gap: 3px;
+        padding: 3px;
+        border: 1px solid var(--dash-border);
+        border-radius: 10px;
+        background: #fff;
+    }
+    .dashboard-periods a {
+        padding: 6px 12px;
+        border-radius: 7px;
+        color: #46536a;
+        font-size: 12px;
+        font-weight: 700;
+        text-decoration: none;
+        white-space: nowrap;
+    }
+    .dashboard-periods a.active { background: var(--dash-green); color: #fff; box-shadow: 0 2px 5px #08a66a33; }
+    .dashboard-metrics {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 9px;
+        margin-bottom: 9px;
+    }
+    .dashboard-metric, .dashboard-panel {
+        border: 1px solid var(--dash-border);
+        border-radius: 12px;
+        background: #fff;
+        box-shadow: 0 2px 6px rgba(27, 45, 75, .045);
+    }
+    .dashboard-metric {
+        min-height: 76px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 9px 11px;
+    }
+    .dashboard-metric-label { color: #64738a; font-size: 12px; }
+    .dashboard-metric-value { margin-top: 2px; font-size: 22px; line-height: 1.2; font-weight: 800; }
+    .dashboard-metric-note { margin-top: 3px; color: #0a9b60; font-size: 11px; }
+    .dashboard-metric-icon {
+        width: 44px;
+        height: 44px;
+        flex: 0 0 44px;
+        display: grid;
+        place-items: center;
+        border-radius: 50%;
+        font-size: 20px;
+    }
+    .metric-green { background: #e4fbf0; color: #087c4e; }
+    .metric-blue { background: #e6f1ff; color: #0873d1; }
+    .metric-purple { background: #f0eaff; color: #7942df; }
+    .metric-orange { background: #fff0e4; color: #de6500; }
+    .metric-indigo { background: #e8f0ff; color: #245cdb; }
+    .dashboard-main-grid {
+        display: grid;
+        grid-template-columns: minmax(245px, .92fr) minmax(340px, 1.28fr) minmax(245px, .9fr);
+        gap: 9px;
+        margin-bottom: 9px;
+    }
+    .dashboard-inventory-grid { grid-template-columns: minmax(245px, .92fr) minmax(0, 2.18fr); }
+    .dashboard-panel { min-width: 0; overflow: hidden; }
+    .dashboard-panel-header {
+        min-height: 42px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 9px 12px 7px;
+        border-bottom: 1px solid #eef2f7;
+    }
+    .dashboard-panel-title {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        margin: 0;
+        color: #25334a;
+        font-size: 13px;
+        font-weight: 800;
+    }
+    .dashboard-panel-title i { color: #09a76b; font-size: 14px; }
+    .dashboard-panel-body { padding: 9px 11px; }
+    .dashboard-action-list { display: flex; flex-direction: column; }
+    .dashboard-action {
+        min-height: 42px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 4px 1px;
+        border-bottom: 1px solid #f0f3f8;
+        color: inherit;
+        text-decoration: none;
+    }
+    .dashboard-action:last-child { border-bottom: 0; }
+    .dashboard-action:hover .dashboard-action-name { color: #07945e; }
+    .dashboard-action-icon {
+        width: 23px;
+        height: 23px;
+        flex: 0 0 23px;
+        display: grid;
+        place-items: center;
+        border-radius: 7px;
+        background: #eef5ff;
+        color: #1974d2;
+        font-size: 13px;
+    }
+    .dashboard-action-copy { min-width: 0; flex: 1; }
+    .dashboard-action-name { display: block; font-size: 12px; font-weight: 800; }
+    .dashboard-action-sub { display: block; margin-top: 2px; color: var(--dash-muted); font-size: 11px; }
+    .dashboard-count {
+        min-width: 23px;
+        padding: 2px 7px;
+        border-radius: 12px;
+        background: #ef4444;
+        color: #fff;
+        font-size: 11px;
+        font-weight: 800;
+        text-align: center;
+    }
+    .dashboard-chart-wrap { height: 158px; padding: 5px 8px 9px; }
+    .dashboard-chart-select {
+        border: 1px solid var(--dash-border);
+        border-radius: 7px;
+        padding: 4px 7px;
+        background: #fff;
+        color: #516078;
+        font-size: 11px;
+    }
+    .dashboard-payment-total { margin: -4px 0 4px; color: #25334a; font-size: 16px; font-weight: 800; text-align: center; }
+    .dashboard-payment-chart { height: 155px; }
+    .dashboard-health-stack { display: flex; flex-direction: column; gap: 9px; }
+    .dashboard-stock-value { color: #176f50; font-size: 12px; font-weight: 800; white-space: nowrap; }
+    .dashboard-health-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+    .dashboard-health-item { padding: 8px 5px; border-radius: 8px; background: #f2f7ff; text-align: center; }
+    .dashboard-health-item:nth-child(2) { background: #e7faef; }
+    .dashboard-health-item:nth-child(3) { background: #fff4e5; }
+    .dashboard-health-item:nth-child(4) { background: #fff0f0; }
+    .dashboard-health-number { display: block; color: #17609a; font-size: 18px; font-weight: 800; line-height: 1.1; }
+    .dashboard-health-item:nth-child(2) .dashboard-health-number { color: #087b4d; }
+    .dashboard-health-item:nth-child(3) .dashboard-health-number { color: #bf6500; }
+    .dashboard-health-item:nth-child(4) .dashboard-health-number { color: #d33b3b; }
+    .dashboard-health-label { display: block; margin-top: 4px; color: #586780; font-size: 10px; }
+    .dashboard-outstanding-link {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 7px 9px;
+        border-radius: 8px;
+        background: #f3f6ff;
+        color: #263a5b;
+        font-size: 11px;
+        font-weight: 700;
+        text-decoration: none;
+    }
+    .dashboard-outstanding-link + .dashboard-outstanding-link { margin-top: 5px; }
+    .dashboard-outstanding-link strong { font-size: 12px; }
+    .dashboard-expiry-panel .dashboard-panel-header { flex-wrap: wrap; }
+    .dashboard-expiry-filters { display: flex; flex-wrap: wrap; gap: 4px; }
+    .dashboard-expiry-filter {
+        padding: 3px 7px;
+        border: 1px solid #dfe6ee;
+        border-radius: 6px;
+        background: #fff;
+        color: #53627a;
+        font-size: 10px;
+        font-weight: 700;
+    }
+    .dashboard-expiry-filter.active { border-color: #0aa568; color: #078351; background: #edfbf4; }
+    .dashboard-expiry-table-wrap { height: 206px; overflow: hidden; }
+    .dashboard-expiry-table { display: block; width: 100%; margin: 0; white-space: nowrap; }
+    .dashboard-expiry-table thead, .dashboard-expiry-table tbody { display: table; width: 100%; table-layout: fixed; }
+    .dashboard-expiry-table tbody { display: block; overflow: hidden; }
+    .dashboard-expiry-table tbody tr { display: table; width: 100%; table-layout: fixed; }
+    .dashboard-expiry-table tr[hidden] { display: none !important; }
+    .dashboard-expiry-table th:nth-child(1), .dashboard-expiry-table td:nth-child(1) { width: 4%; }
+    .dashboard-expiry-table th:nth-child(2), .dashboard-expiry-table td:nth-child(2) { width: 28%; }
+    .dashboard-expiry-table th:nth-child(3), .dashboard-expiry-table td:nth-child(3) { width: 14%; }
+    .dashboard-expiry-table th:nth-child(4), .dashboard-expiry-table td:nth-child(4) { width: 13%; }
+    .dashboard-expiry-table th:nth-child(5), .dashboard-expiry-table td:nth-child(5) { width: 7%; }
+    .dashboard-expiry-table th:nth-child(6), .dashboard-expiry-table td:nth-child(6) { width: 14%; }
+    .dashboard-expiry-table th:nth-child(7), .dashboard-expiry-table td:nth-child(7) { width: 15%; }
+    .dashboard-expiry-table th:nth-child(8), .dashboard-expiry-table td:nth-child(8) { width: 5%; }
+    .dashboard-expiry-table th {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        padding: 6px 7px;
+        background: #f7f9fc;
+        color: #6a7890;
+        font-size: 10px;
+        text-transform: uppercase;
+    }
+    .dashboard-expiry-table td { padding: 7px 7px; color: #344158; font-size: 11px; vertical-align: middle; }
+    .dashboard-expiry-table tbody tr.expired-row { background: #fff1f1; }
+    .expiry-status {
+        display: inline-block;
+        padding: 3px 7px;
+        border-radius: 10px;
+        background: #fff0d6;
+        color: #a45b00;
+        font-size: 10px;
+        font-weight: 800;
+    }
+    .expiry-status.expired { background: #ffe2e2; color: #cf3030; }
+    .expiry-status.safe { background: #e3f0ff; color: #2764a1; }
+    .dashboard-delete-expired { padding: 1px 4px; border: 0; background: transparent; color: #da3e3e; }
+    .dashboard-expiry-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 7px 10px;
+        border-top: 1px solid #eef2f7;
+        font-size: 11px;
+    }
+    .dashboard-expiry-footer strong { color: #d83a3a; }
+    .dashboard-expiry-footer a { color: #078752; font-weight: 800; text-decoration: none; white-space: nowrap; }
+    .dashboard-lower-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
+    .dashboard-top-products { width: 100%; margin: 0; }
+    .dashboard-top-products th, .dashboard-top-products td { padding: 7px 8px; font-size: 12px; }
+    .dashboard-top-products th { color: #6a7890; font-size: 10px; text-transform: uppercase; }
+    .dashboard-slow-row, .dashboard-refill-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin: 5px 0;
+        padding: 8px 9px;
+        border-radius: 8px;
+        background: #fff5df;
+        color: #4a5261;
+        font-size: 11px;
+        font-weight: 700;
+    }
+    .dashboard-slow-row:nth-child(2) { background: #fff0e8; }
+    .dashboard-slow-row:nth-child(3) { background: #ffebeb; }
+    .dashboard-slow-row span, .dashboard-refill-row span { display: flex; align-items: center; gap: 7px; }
+    .dashboard-slow-row strong { white-space: nowrap; }
+    .dashboard-refill-row { background: #effbf5; }
+    .dashboard-refill-row a { padding: 5px 9px; border: 1px solid #0aaf6d; border-radius: 7px; color: #078752; text-decoration: none; white-space: nowrap; }
+    .dashboard-empty { padding: 18px 8px; color: var(--dash-muted); font-size: 11px; text-align: center; }
+    @keyframes dashboard-expiry-scroll {
+        from { transform: translateY(0); }
+        to { transform: translateY(var(--expiry-scroll-distance)); }
+    }
+    #expiryTableBody.expiry-ticker-track {
+        animation: dashboard-expiry-scroll var(--expiry-scroll-duration) linear infinite;
+        will-change: transform;
+    }
+    #expiryTableBody.expiry-ticker-track:hover { animation-play-state: paused; }
+    @media (max-width: 1150px) {
+        .dashboard-main-grid { grid-template-columns: minmax(220px, .9fr) minmax(300px, 1.2fr); }
+        .dashboard-payment-panel { grid-column: 1 / -1; }
+        .dashboard-payment-panel .dashboard-panel-body { display: grid; grid-template-columns: 1fr 180px; align-items: center; }
+        .dashboard-payment-chart { height: 125px; }
+        .dashboard-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+    @media (max-width: 760px) {
+        .dashboard-topbar { flex-wrap: wrap; gap: 8px; padding: 8px 12px; }
+        .dashboard-search { order: 3; width: 100%; }
+        .dashboard-store { min-width: 0; max-width: 45vw; }
+        .dashboard-store small, .dashboard-profile-copy, .dashboard-date { display: none; }
+        .dashboard-top-actions { gap: 5px; }
+        .dashboard-heading { align-items: flex-start; flex-direction: column; }
+        .dashboard-periods { width: 100%; justify-content: space-between; }
+        .dashboard-periods a { padding: 6px 9px; }
+        .dashboard-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .dashboard-main-grid, .dashboard-lower-grid, .dashboard-inventory-grid { grid-template-columns: 1fr; }
+        .dashboard-payment-panel { grid-column: auto; }
+        .dashboard-payment-panel .dashboard-panel-body { display: block; }
+        .dashboard-expiry-panel .dashboard-panel-header { align-items: flex-start; }
+        .dashboard-expiry-filters { justify-content: flex-start; }
+    }
 </style>
 
-<!-- Analytics Dashboard Section -->
-<div class="container-fluid mt-2">
-    <!-- Dashboard Header -->
-    <div class="row mb-4 align-items-center">
-        <div class="col-md-6">
-            <h2 class="fw-bold mb-0 text-dark" id="dashGreeting">Good afternoon, Pharmacist 👋</h2>
-            <p class="text-muted small mb-0 mt-1">Here's what's happening with your pharmacy today.</p>
+<main class="dashboard-page">
+    <div class="dashboard-heading">
+        <div>
+            <h1 id="dashboardGreeting">Good morning, Pharmacist 👋</h1>
+            <p>Here's what's happening with your pharmacy today.</p>
         </div>
-        <div class="col-md-6 text-md-end mt-3 mt-md-0 d-flex justify-content-md-end align-items-center flex-wrap gap-3">
-            <!-- Period Filters (Styled as premium pills) -->
-            <div class="btn-group p-1 bg-white border rounded-pill shadow-sm" style="border-color: #e2e8f0 !important;">
-                <a href="?period=today" class="btn btn-sm px-3 rounded-pill {% if period == 'today' %}btn-success text-white{% else %}btn-light text-secondary border-0{% endif %}" style="font-size: 0.8rem; font-weight: 600;">Today</a>
-                <a href="?period=month" class="btn btn-sm px-3 rounded-pill {% if period == 'month' %}btn-success text-white{% else %}btn-light text-secondary border-0{% endif %}" style="font-size: 0.8rem; font-weight: 600;">Month</a>
-                <a href="?period=year" class="btn btn-sm px-3 rounded-pill {% if period == 'year' %}btn-success text-white{% else %}btn-light text-secondary border-0{% endif %}" style="font-size: 0.8rem; font-weight: 600;">Year</a>
-            </div>
-            
-            <!-- Expiry Alerts dropdown -->
-            <div class="dropdown">
-                <button class="btn btn-sm px-3 rounded-pill text-dark d-flex align-items-center gap-2 border-0 shadow-sm" type="button" id="expiryDropdown" data-bs-toggle="dropdown" aria-expanded="false" style="background-color: #fff9e6; color: #b25900 !important; font-weight: 600; font-size: 0.82rem; height: 36px;">
-                    <i class="bi bi-bell-fill text-warning"></i> Expiry Alerts ({{ near_expiry_batches|length }})
-                </button>
-                <ul class="dropdown-menu dropdown-menu-end shadow border-0 mt-2" aria-labelledby="expiryDropdown" style="width: 320px; max-height: 400px; overflow-y: auto; border-radius: 12px;">
-                    <li><h6 class="dropdown-header text-danger fw-bold">Items Expiring Soon</h6></li>
-                    {% for batch in near_expiry_batches %}
-                    <li>
-                        <a class="dropdown-item py-2 border-bottom text-wrap" href="#">
-                            <div class="d-flex justify-content-between align-items-start">
-                                <div>
-                                    <div class="fw-bold small">{{ batch.product.product_name }}</div>
-                                    <div class="text-muted" style="font-size: 0.75rem;">Batch: {{ batch.batch_number }}</div>
-                                </div>
-                                <div class="text-end ms-2">
-                                    <div class="text-danger small fw-bold">{{ batch.expiry_date|date:"M Y" }}</div>
-                                    <span class="badge bg-light text-dark border mt-1">{{ batch.current_quantity }} Units</span>
-                                </div>
-                            </div>
-                        </a>
-                    </li>
-                    {% empty %}
-                    <li><span class="dropdown-item text-muted text-center py-3">No items expiring soon.</span></li>
-                    {% endfor %}
-                </ul>
-            </div>
-
-            <!-- Export Report -->
-            <button class="btn btn-sm px-3 rounded-pill btn-success text-white d-flex align-items-center gap-2 shadow-sm" style="font-weight: 600; font-size: 0.82rem; height: 36px;">
-                <i class="bi bi-download"></i> Export Report
-            </button>
-        </div>
+        <nav class="dashboard-periods" aria-label="Dashboard date range">
+            <a href="?period=today" class="{% if period == 'today' %}active{% endif %}">Today</a>
+            <a href="?period=7days" class="{% if period == '7days' %}active{% endif %}">7 Days</a>
+            <a href="?period=30days" class="{% if period == '30days' %}active{% endif %}">30 Days</a>
+            <a href="?period=month" class="{% if period == 'month' %}active{% endif %}">This Month</a>
+        </nav>
     </div>
 
-    <!-- Key Metrics Cards Row 1 -->
-    <div class="row g-4 mb-4">
-        <!-- Period Revenue -->
-        <div class="col-sm-6 col-lg-3">
-            <div class="card p-3 border-0 shadow-sm h-100" style="border-left: 5px solid #10b981 !important; border-radius: 12px;">
-                <div class="d-flex align-items-center">
-                    <div class="flex-grow-1">
-                        <div class="text-xs font-weight-bold text-muted text-uppercase mb-1 small" style="font-size: 0.75rem;">{{ period_label }} Revenue</div>
-                        <div class="h4 mb-0 fw-bold text-dark" id="dashRevenue">₹{{ period_revenue|floatformat:2 }}</div>
-                        <p class="text-success small mt-2 mb-0 d-flex align-items-center gap-1"><i class="bi bi-arrow-up-short fs-5 lh-1"></i> Real-time</p>
-                    </div>
-                    <div class="rounded-circle p-3 d-flex align-items-center justify-content-center" style="background-color: rgba(16, 185, 129, 0.1); width: 56px; height: 56px;">
-                        <i class="bi bi-currency-rupee text-success fs-3"></i>
-                    </div>
-                </div>
+    <section class="dashboard-metrics" aria-label="Sales summary">
+        <article class="dashboard-metric metric-green">
+            <div><div class="dashboard-metric-label">{{ period_label }}'s Sales</div><div class="dashboard-metric-value" id="dashRevenue">₹{{ period_revenue|floatformat:0 }}</div><div class="dashboard-metric-note"><i class="bi bi-arrow-up-right"></i> {{ sales_growth_str }} vs previous</div></div>
+            <span class="dashboard-metric-icon"><i class="bi bi-currency-rupee"></i></span>
+        </article>
+        <article class="dashboard-metric metric-blue">
+            <div><div class="dashboard-metric-label">Total Bills</div><div class="dashboard-metric-value" id="dashTransactions">{{ period_transactions }}</div><div class="dashboard-metric-note"><i class="bi bi-receipt"></i> Completed sales</div></div>
+            <span class="dashboard-metric-icon"><i class="bi bi-receipt-cutoff"></i></span>
+        </article>
+        <article class="dashboard-metric metric-purple">
+            <div><div class="dashboard-metric-label">Customers Served</div><div class="dashboard-metric-value">{{ customers_served }}</div><div class="dashboard-metric-note"><i class="bi bi-people"></i> {{ period_label }}</div></div>
+            <span class="dashboard-metric-icon"><i class="bi bi-people-fill"></i></span>
+        </article>
+        <article class="dashboard-metric metric-orange">
+            <div><div class="dashboard-metric-label">Average Bill Value</div><div class="dashboard-metric-value">₹{{ average_bill_value|floatformat:0 }}</div><div class="dashboard-metric-note">Sales ÷ total bills</div></div>
+            <span class="dashboard-metric-icon"><i class="bi bi-basket2"></i></span>
+        </article>
+        <article class="dashboard-metric metric-indigo">
+            <div><div class="dashboard-metric-label">Items Sold</div><div class="dashboard-metric-value">{{ items_sold }}</div><div class="dashboard-metric-note"><i class="bi bi-box"></i> {{ period_label }}</div></div>
+            <span class="dashboard-metric-icon"><i class="bi bi-box-seam"></i></span>
+        </article>
+    </section>
+
+    <section class="dashboard-main-grid">
+        <article class="dashboard-panel">
+            <div class="dashboard-panel-header">
+                <h2 class="dashboard-panel-title"><i class="bi bi-bullseye"></i>Today's Action Center</h2>
+                <span class="dashboard-count">{{ inventory_out_of_stock_count|add:upcoming_expiry_count|add:customer_due_count|add:purchase_pending_count }} Pending</span>
             </div>
+            <div class="dashboard-panel-body dashboard-action-list">
+                <a class="dashboard-action" href="{% url 'stock_report' %}?filter=out_of_stock">
+                    <span class="dashboard-action-icon"><i class="bi bi-box-seam"></i></span><span class="dashboard-action-copy"><span class="dashboard-action-name">Out of Stock</span><span class="dashboard-action-sub">Products need replenishment</span></span><span class="dashboard-count">{{ inventory_out_of_stock_count }}</span><i class="bi bi-chevron-right small text-muted"></i>
+                </a>
+                <a class="dashboard-action" href="{% url 'stock_report' %}?filter=near_expiry">
+                    <span class="dashboard-action-icon"><i class="bi bi-calendar2-week"></i></span><span class="dashboard-action-copy"><span class="dashboard-action-name">Expiry Approaching</span><span class="dashboard-action-sub">Within the next 90 days</span></span><span class="dashboard-count">{{ upcoming_expiry_count }}</span><i class="bi bi-chevron-right small text-muted"></i>
+                </a>
+                <a class="dashboard-action" href="{% url 'customer_payment' %}">
+                    <span class="dashboard-action-icon"><i class="bi bi-people"></i></span><span class="dashboard-action-copy"><span class="dashboard-action-name">Customer Payments Pending</span><span class="dashboard-action-sub">Outstanding customer accounts</span></span><span class="dashboard-count">{{ customer_due_count }}</span><i class="bi bi-chevron-right small text-muted"></i>
+                </a>
+                <a class="dashboard-action" href="{% url 'supplier_outstanding' %}">
+                    <span class="dashboard-action-icon"><i class="bi bi-truck"></i></span><span class="dashboard-action-copy"><span class="dashboard-action-name">Purchase Bills Pending</span><span class="dashboard-action-sub">Credit bills to settle</span></span><span class="dashboard-count">{{ purchase_pending_count }}</span><i class="bi bi-chevron-right small text-muted"></i>
+                </a>
+            </div>
+        </article>
+
+        <article class="dashboard-panel">
+            <div class="dashboard-panel-header">
+                <h2 class="dashboard-panel-title"><i class="bi bi-bar-chart-line"></i>Sales Trend</h2>
+                <select id="salesTrendRange" class="dashboard-chart-select" aria-label="Sales trend range">
+                    <option value="week">This Week</option>
+                    <option value="month">Last 30 Days</option>
+                    <option value="year">12 Months</option>
+                </select>
+            </div>
+            <div class="dashboard-chart-wrap"><canvas id="salesTrendChart"></canvas></div>
+        </article>
+
+        <article class="dashboard-panel dashboard-payment-panel">
+            <div class="dashboard-panel-header"><h2 class="dashboard-panel-title"><i class="bi bi-wallet2"></i>Payment Collection ({{ period_label }})</h2></div>
+            <div class="dashboard-panel-body">
+                <div><div class="dashboard-payment-total">₹{{ period_revenue|floatformat:0 }} <small class="text-muted fw-normal">Total Sales</small></div><div class="dashboard-empty" id="paymentEmpty" {% if payment_labels %}hidden{% endif %}>No collections for this period.</div></div>
+                <div class="dashboard-payment-chart"><canvas id="paymentChart"></canvas></div>
+            </div>
+        </article>
+    </section>
+
+    <section class="dashboard-main-grid dashboard-inventory-grid">
+        <div class="dashboard-health-stack">
+            <article class="dashboard-panel">
+                <div class="dashboard-panel-header">
+                    <h2 class="dashboard-panel-title"><i class="bi bi-boxes"></i>Inventory Health</h2>
+                    <span class="dashboard-stock-value">₹{{ inventory_value|floatformat:0 }}</span>
+                </div>
+                <div class="dashboard-panel-body dashboard-health-grid">
+                    <div class="dashboard-health-item"><span class="dashboard-health-number">{{ inventory_total_products }}</span><span class="dashboard-health-label">Products</span></div>
+                    <div class="dashboard-health-item"><span class="dashboard-health-number">{{ inventory_in_stock_count }}</span><span class="dashboard-health-label">In Stock</span></div>
+                    <div class="dashboard-health-item"><span class="dashboard-health-number">{{ inventory_low_stock_count }}</span><span class="dashboard-health-label">Low Stock</span></div>
+                    <div class="dashboard-health-item"><span class="dashboard-health-number">{{ inventory_out_of_stock_count }}</span><span class="dashboard-health-label">Out of Stock</span></div>
+                </div>
+            </article>
+            <article class="dashboard-panel">
+                <div class="dashboard-panel-header"><h2 class="dashboard-panel-title"><i class="bi bi-wallet"></i>Outstanding (Khata)</h2></div>
+                <div class="dashboard-panel-body">
+                    <a class="dashboard-outstanding-link" href="{% url 'customer_payment' %}"><span><i class="bi bi-people me-2 text-primary"></i>Customer Outstanding</span><strong>₹{{ customer_due_total|floatformat:0 }}</strong></a>
+                    <a class="dashboard-outstanding-link" href="{% url 'supplier_outstanding' %}"><span><i class="bi bi-truck me-2 text-primary"></i>Supplier Outstanding</span><strong>₹{{ supplier_due_total|floatformat:0 }}</strong></a>
+                </div>
+            </article>
         </div>
 
-        <!-- Period Transactions -->
-        <div class="col-sm-6 col-lg-3">
-            <div class="card p-3 border-0 shadow-sm h-100" style="border-left: 5px solid #3b82f6 !important; border-radius: 12px;">
-                <div class="d-flex align-items-center">
-                    <div class="flex-grow-1">
-                        <div class="text-xs font-weight-bold text-muted text-uppercase mb-1 small" style="font-size: 0.75rem;">{{ period_label }} Transactions</div>
-                        <div class="h4 mb-0 fw-bold text-dark" id="dashTransactions">{{ period_transactions }}</div>
-                        <p class="text-muted small mt-2 mb-0">Completed Sales</p>
-                    </div>
-                    <div class="rounded-circle p-3 d-flex align-items-center justify-content-center" style="background-color: rgba(59, 130, 246, 0.1); width: 56px; height: 56px;">
-                        <i class="bi bi-receipt-cutoff text-primary fs-3"></i>
-                    </div>
+        <article class="dashboard-panel dashboard-expiry-panel">
+            <div class="dashboard-panel-header">
+                <h2 class="dashboard-panel-title text-danger"><i class="bi bi-calendar-x text-danger"></i>Expiry Items – Upcoming &amp; Expired</h2>
+                <div class="dashboard-expiry-filters" role="group" aria-label="Filter expiry items">
+                    <button class="dashboard-expiry-filter active" data-expiry-filter="all">All ({{ near_expiry_count }})</button>
+                    <button class="dashboard-expiry-filter" data-expiry-filter="30">≤ 30 Days ({{ exp_30_count }})</button>
+                    <button class="dashboard-expiry-filter" data-expiry-filter="60">≤ 60 Days ({{ exp_30_count|add:exp_60_count }})</button>
+                    <button class="dashboard-expiry-filter" data-expiry-filter="90">≤ 90 Days ({{ upcoming_expiry_count }})</button>
+                    <button class="dashboard-expiry-filter" data-expiry-filter="expired">Expired ({{ expired_count }})</button>
                 </div>
             </div>
-        </div>
-
-        <!-- Total Customers -->
-        <div class="col-sm-6 col-lg-3">
-            <div class="card p-3 border-0 shadow-sm h-100" style="border-left: 5px solid #8b5cf6 !important; border-radius: 12px;">
-                <div class="d-flex align-items-center">
-                    <div class="flex-grow-1">
-                        <div class="text-xs font-weight-bold text-muted text-uppercase mb-1 small" style="font-size: 0.75rem;">Total Customers</div>
-                        <div class="h4 mb-0 fw-bold text-dark" id="dashCustomers">{{ total_customers }}</div>
-                        <p class="text-success small mt-2 mb-0 d-flex align-items-center gap-1"><i class="bi bi-plus-short fs-5 lh-1"></i> {{ new_customers_period }} {{ period_label }}</p>
-                    </div>
-                    <div class="rounded-circle p-3 d-flex align-items-center justify-content-center" style="background-color: rgba(139, 92, 246, 0.1); width: 56px; height: 56px;">
-                        <i class="bi bi-people-fill text-purple fs-3" style="color: #8b5cf6;"></i>
-                    </div>
-                </div>
+            <div class="dashboard-expiry-table-wrap">
+                <table class="table table-sm dashboard-expiry-table">
+                    <thead><tr><th>#</th><th>Product / Medicine</th><th>Batch No.</th><th>Expiry Date</th><th>Qty</th><th>Stock Value</th><th>Status</th><th></th></tr></thead>
+                    <tbody id="expiryTableBody">
+                        {% for batch in near_expiry_batches %}
+                        <tr data-expiry-row="{{ batch.id }}" data-expired="{{ batch.is_expired|yesno:'true,false' }}" data-days="{{ batch.days_left }}" class="{% if batch.is_expired %}expired-row{% endif %}">
+                            <td>{{ forloop.counter }}</td><td class="fw-semibold">{{ batch.product_name }}</td><td>{{ batch.batch_number }}</td><td>{{ batch.expiry_date }}</td><td>{{ batch.stock }}</td><td>₹{{ batch.total_value|floatformat:0 }}</td>
+                            <td>
+                                {% if batch.is_expired %}<span class="expiry-status expired">Expired</span>
+                                {% elif batch.days_left <= 30 %}<span class="expiry-status">≤ 30 Days</span>
+                                {% elif batch.days_left <= 60 %}<span class="expiry-status safe">≤ 60 Days</span>
+                                {% else %}<span class="expiry-status safe">≤ 90 Days</span>{% endif %}
+                            </td>
+                            <td>{% if batch.is_expired %}<button class="dashboard-delete-expired" type="button" onclick="removeExpiredBatch({{ batch.id }})" title="Write off expired batch"><i class="bi bi-trash"></i></button>{% endif %}</td>
+                        </tr>
+                        {% empty %}
+                        <tr><td colspan="8" class="dashboard-empty">No upcoming or expired batches.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
             </div>
-        </div>
-
-        <!-- Inventory Value -->
-        <div class="col-sm-6 col-lg-3">
-            <div class="card p-3 border-0 shadow-sm h-100" style="border-left: 5px solid #f59e0b !important; border-radius: 12px;">
-                <div class="d-flex align-items-center">
-                    <div class="flex-grow-1">
-                        <div class="text-xs font-weight-bold text-muted text-uppercase mb-1 small" style="font-size: 0.75rem;">Inventory Value</div>
-                        <div class="h4 mb-0 fw-bold text-dark">₹{{ inventory_value|floatformat:2 }}</div>
-                        <p class="text-danger small mt-2 mb-0 d-flex align-items-center gap-1" id="dashLowStock"><i class="bi bi-arrow-down-short fs-5 lh-1"></i> {{ low_stock_count }} Low Stock</p>
-                    </div>
-                    <div class="rounded-circle p-3 d-flex align-items-center justify-content-center" style="background-color: rgba(245, 158, 11, 0.1); width: 56px; height: 56px;">
-                        <i class="bi bi-boxes text-warning fs-3"></i>
-                    </div>
-                </div>
+            <div class="dashboard-expiry-footer">
+                <span>Near-expiry stock: <strong>₹{{ upcoming_stock_value|floatformat:0 }}</strong> &nbsp;·&nbsp; Expired stock: <strong>₹{{ expired_stock_value|floatformat:0 }}</strong></span>
+                <a href="{% url 'stock_report' %}?filter=near_expiry">View All Expiry Items <i class="bi bi-arrow-right"></i></a>
             </div>
-        </div>
-    </div>
+        </article>
+    </section>
 
-    <!-- Charts & Expiry Row 2 -->
-    <div class="row g-4 mb-4">
-        <!-- Revenue Trend (Line Chart) -->
-        <div class="col-lg-6">
-            <div class="card border-0 shadow-sm h-100" style="border-radius: 12px;">
-                <div class="card-header bg-white border-0 py-3 d-flex justify-content-between align-items-center">
-                    <h6 class="m-0 fw-bold text-dark"><i class="bi bi-graph-up me-2 text-primary"></i>Revenue Trend (12 Months)</h6>
-                    <div class="dropdown">
-                        <button class="btn btn-sm btn-light border px-2.5 py-1 dropdown-toggle" type="button" data-bs-toggle="dropdown">
-                            Yearly
-                        </button>
-                        <ul class="dropdown-menu">
-                            <li><a class="dropdown-item" href="#">Yearly</a></li>
-                        </ul>
-                    </div>
-                </div>
-                <div class="card-body">
-                    <div style="height: 300px;">
-                        <canvas id="revenueChart"></canvas>
-                    </div>
-                </div>
+    <section class="dashboard-lower-grid">
+        <article class="dashboard-panel">
+            <div class="dashboard-panel-header"><h2 class="dashboard-panel-title"><i class="bi bi-trophy text-warning"></i>Top Selling Medicines ({{ period_label }})</h2><a href="{% url 'pos_list' %}" class="small text-success fw-bold text-decoration-none">View all</a></div>
+            <table class="table table-sm dashboard-top-products">
+                <thead><tr><th>#</th><th>Product</th><th class="text-end">Qty</th></tr></thead>
+                <tbody>
+                    {% for product in top_products %}
+                    <tr><td>{{ forloop.counter }}</td><td class="fw-semibold">{{ product.product_name }}</td><td class="text-end">{{ product.total_qty }}</td></tr>
+                    {% empty %}<tr><td colspan="3" class="dashboard-empty">No sales recorded for this period.</td></tr>{% endfor %}
+                </tbody>
+            </table>
+        </article>
+
+        <article class="dashboard-panel">
+            <div class="dashboard-panel-header"><h2 class="dashboard-panel-title"><i class="bi bi-hourglass-split text-warning"></i>Slow / Non-Moving Stock</h2><a href="{% url 'stock_report' %}" class="small text-success fw-bold text-decoration-none">View all</a></div>
+            <div class="dashboard-panel-body">
+                <div class="dashboard-slow-row"><span><i class="bi bi-box text-warning"></i>Slow Moving (30–60 Days)</span><strong>{{ slow_moving_counts.days_30_60 }} products</strong></div>
+                <div class="dashboard-slow-row"><span><i class="bi bi-box text-danger"></i>Non-Moving (60–90 Days)</span><strong>{{ slow_moving_counts.days_60_90 }} products</strong></div>
+                <div class="dashboard-slow-row"><span><i class="bi bi-exclamation-octagon text-danger"></i>No Sales (90+ Days)</span><strong>{{ slow_moving_counts.over_90 }} products</strong></div>
             </div>
-        </div>
+        </article>
 
-        <!-- Payment Methods (Donut Chart) -->
-        <div class="col-lg-3">
-            <div class="card border-0 shadow-sm h-100" style="border-radius: 12px;">
-                <div class="card-header bg-white border-0 py-3">
-                    <h6 class="m-0 fw-bold text-dark"><i class="bi bi-wallet2 me-2 text-success"></i>Payment Methods</h6>
-                </div>
-                <div class="card-body d-flex flex-column justify-content-center">
-                    <div style="height: 250px; position: relative;">
-                        <canvas id="paymentChart"></canvas>
-                    </div>
-                </div>
+        <article class="dashboard-panel">
+            <div class="dashboard-panel-header"><h2 class="dashboard-panel-title"><i class="bi bi-capsule"></i>Refill &amp; Follow-up</h2><a href="{% url 'prescription_reminders' %}" class="small text-success fw-bold text-decoration-none">View all</a></div>
+            <div class="dashboard-panel-body">
+                <div class="dashboard-refill-row"><span><i class="bi bi-people fs-5 text-success"></i><span>Medicine Refill Due<small class="d-block fw-normal text-muted">{{ refill_due_count }} pending reminders</small></span></span><a href="{% url 'prescription_reminders' %}"><i class="bi bi-whatsapp"></i> Send Reminder</a></div>
+                <div class="dashboard-refill-row"><span><i class="bi bi-calendar-check fs-5 text-success"></i><span>Prescription Follow-up<small class="d-block fw-normal text-muted">{{ refill_due_count }} customers to follow up</small></span></span><a href="{% url 'prescription_reminders' %}">Open list</a></div>
             </div>
-        </div>
+        </article>
+    </section>
+</main>
 
-        <!-- Expiry Alerts List -->
-        <div class="col-lg-3">
-            <div class="card border-0 shadow-sm h-100" style="border-radius: 12px;">
-                <div class="card-header bg-white border-0 py-3 d-flex justify-content-between align-items-center">
-                    <h6 class="m-0 fw-bold text-danger"><i class="bi bi-calendar-x me-2"></i>Expiry Alerts</h6>
-                    <div class="d-flex align-items-center gap-1">
-                        <button id="clearAllExpiredBtn" class="btn btn-xs btn-outline-danger py-0 px-2 fw-semibold" style="font-size: 0.65rem; display: none;" onclick="removeAllExpiredBatches()">
-                            Clear Expired
-                        </button>
-                        <span id="expiryBadgeCount" class="badge bg-danger rounded-pill">{{ near_expiry_batches|length }} Items</span>
-                    </div>
-                </div>
-                <div class="card-body p-0 d-flex flex-column justify-content-between" style="min-height: 280px;">
-                    <div id="expiryScrollContainer" style="max-height: 270px; overflow: hidden;" class="px-2 position-relative">
-                        <div id="expiryTickerTrack">
-                            {% for batch in near_expiry_batches %}
-                            <div class="expiry-item py-2 px-3 border-bottom d-flex justify-content-between align-items-center {% if batch.is_expired %}expired-bg{% endif %}" id="batch-row-{{ batch.id }}" style="font-size: 0.8rem;">
-                                <div style="max-width: 60%;">
-                                    <div class="fw-bold text-dark text-truncate" title="{{ batch.product.product_name }}">{{ batch.product.product_name }}</div>
-                                    <div class="text-muted" style="font-size: 0.7rem;">Batch: {{ batch.batch_number }}</div>
-                                </div>
-                                <div class="text-end d-flex align-items-center gap-2">
-                                    <div>
-                                        {% if batch.is_expired %}
-                                        <span class="badge bg-danger text-white mb-1" style="font-size: 0.65rem;">EXPIRED</span>
-                                        {% else %}
-                                        <div class="text-danger fw-bold" style="font-size: 0.75rem;">{{ batch.expiry_date|date:"M Y" }}</div>
-                                        {% endif %}
-                                        <div class="text-muted" style="font-size: 0.7rem;">{{ batch.current_quantity }} Units</div>
-                                    </div>
-                                    {% if batch.is_expired %}
-                                    <button class="btn btn-sm btn-outline-danger p-1 border-0" onclick="removeExpiredBatch({{ batch.id }})" title="Remove this expired batch from stock">
-                                        <i class="bi bi-trash"></i>
-                                    </button>
-                                    {% endif %}
-                                </div>
-                            </div>
-                            {% empty %}
-                            <div class="text-center py-5 text-muted small">✓ No expiry alerts.</div>
-                            {% endfor %}
-                        </div>
-                    </div>
-                    <div class="p-3">
-                        <a href="{% url 'stock_report' %}?filter=near_expiry" class="btn btn-light-success btn-sm w-100 py-2 border text-success fw-bold" style="background-color: #eafaf1; border-color: #c3f1d8 !important; border-radius: 8px;">
-                            View All Alerts
-                        </a>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Reintroduced Bottom Charts Row (Daily Sales, Top Products, Business Metrics) -->
-    <div class="row g-4 mb-4">
-        <!-- Daily Sales (Last 7 Days) -->
-        <div class="col-lg-4">
-            <div class="card border-0 shadow-sm h-100" style="border-radius: 12px;">
-                <div class="card-header bg-white border-0 py-3">
-                    <h6 class="m-0 fw-bold text-dark"><i class="bi bi-calendar-range me-2 text-info"></i>Daily Sales (Last 7 Days)</h6>
-                </div>
-                <div class="card-body">
-                    <div style="height: 280px;">
-                        <canvas id="dailySalesChart"></canvas>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <!-- Top Selling Products -->
-        <div class="col-lg-4">
-            <div class="card border-0 shadow-sm h-100" style="border-radius: 12px;">
-                <div class="card-header bg-white border-0 py-3">
-                    <h6 class="m-0 fw-bold text-dark"><i class="bi bi-star-fill me-2 text-warning"></i>Top 5 Selling Products</h6>
-                </div>
-                <div class="card-body">
-                    <div style="height: 280px;">
-                        <canvas id="topProductsChart"></canvas>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <!-- Top Prescribing Doctors (Last 30 Days) -->
-        <div class="col-lg-4">
-            <div class="card border-0 shadow-sm h-100" style="border-radius: 12px;">
-                <div class="card-header bg-white border-0 py-3 d-flex justify-content-between align-items-center">
-                    <h6 class="m-0 fw-bold text-dark">
-                        <i class="bi bi-person-badge-fill me-2 text-primary"></i>Top Prescribing Doctors (Last 30 Days)
-                    </h6>
-                </div>
-                <div class="card-body p-0 d-flex flex-column justify-content-between">
-                    <div class="table-responsive">
-                        <table class="table table-hover align-middle mb-0">
-                            <thead class="bg-light text-muted small text-uppercase">
-                                <tr>
-                                    <th class="ps-4">Doctor Name</th>
-                                    <th class="text-end pe-4">Total Invoices</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {% for doc in top_doctors %}
-                                <tr>
-                                    <td class="ps-4 fw-bold text-dark">
-                                        <i class="bi bi-person-heart text-primary me-2"></i>{{ doc.doctor_name }}
-                                    </td>
-                                    <td class="text-end pe-4">
-                                        <span class="badge bg-primary-subtle text-primary border px-3 py-1.5 fs-6">{{ doc.total_bills }} Invoices</span>
-                                    </td>
-                                </tr>
-                                {% empty %}
-                                <tr>
-                                    <td colspan="2" class="text-center py-5 text-muted small">No doctor sales recorded yet in last 30 days.</td>
-                                </tr>
-                                {% endfor %}
-                            </tbody>
-                        </table>
-                    </div>
-                    <div class="p-3 mt-auto">
-                        <a href="{% url 'doctor_sale_report' %}" class="btn btn-light-primary btn-sm w-100 py-2 border text-primary fw-bold" style="background-color: #eff6ff; border-color: #bfdbfe !important; border-radius: 8px;">
-                            View Full Report <i class="bi bi-arrow-right ms-1"></i>
-                        </a>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-    
-    <!-- Suppliers & Accounting Row -->
-    <div class="row g-4 mb-4">
-        <!-- Top 5 Suppliers with Credit Balance -->
-        <div class="col-lg-12">
-            <div class="card border-0 shadow-sm" style="border-radius: 12px;">
-                <div class="card-header bg-white border-0 py-3">
-                    <h6 class="m-0 fw-bold text-dark">
-                        <i class="bi bi-person-fill-exclamation me-2 text-danger"></i>Top 5 Suppliers to Pay (Credit Balances)
-                    </h6>
-                </div>
-                <div class="card-body p-0">
-                    <div class="table-responsive">
-                        <table class="table table-hover align-middle mb-0" style="font-size: 0.85rem;">
-                            <thead class="bg-light text-muted small text-uppercase">
-                                <tr>
-                                    <th class="ps-4">Supplier Name</th>
-                                    <th class="text-end">Outstanding Balance</th>
-                                    <th class="text-end">Last Payment Date</th>
-                                    <th class="text-end pe-4">Last Payment Amount</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {% for supplier in top_suppliers %}
-                                <tr>
-                                    <td class="ps-4 fw-bold text-dark">
-                                        <i class="bi bi-truck text-secondary me-2"></i>{{ supplier.name }}
-                                    </td>
-                                    <td class="text-end text-danger fw-bold">
-                                        ₹{{ supplier.balance|floatformat:2 }}
-                                    </td>
-                                    <td class="text-end text-muted">
-                                        {{ supplier.last_payment_date }}
-                                    </td>
-                                    <td class="text-end pe-4 text-success fw-bold">
-                                        {% if supplier.last_payment_amount > 0 %}
-                                            ₹{{ supplier.last_payment_amount|floatformat:2 }}
-                                        {% else %}
-                                            —
-                                        {% endif %}
-                                    </td>
-                                </tr>
-                                {% empty %}
-                                <tr>
-                                    <td colspan="4" class="text-center py-4 text-muted small">✓ All supplier accounts are fully settled. No outstanding credit balances!</td>
-                                </tr>
-                                {% endfor %}
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-    
-    <!-- Footer -->
-    <footer class="text-center py-4 mt-5 text-muted small border-top" style="border-color: #eef2f5 !important;">
-        &copy; 2026 Easy Pharma. All rights reserved.
-    </footer>
-</div>
-
-<!-- Chart.js Library -->
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.js"></script>
-
-<!-- Analytics Charts Scripts -->
 <script>
-    function getCookie(name) {
-        let cookieValue = null;
-        if (document.cookie && document.cookie !== '') {
-            const cookies = document.cookie.split(';');
-            for (let i = 0; i < cookies.length; i++) {
-                const cookie = cookies[i].trim();
-                if (cookie.substring(0, name.length + 1) === (name + '=')) {
-                    cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
-                    break;
-                }
-            }
-        }
-        return cookieValue;
-    }
+    const trendSeries = {
+        week: { labels: {{ daily_labels|safe }}, values: {{ daily_sales|safe }} },
+        month: { labels: {{ labels_last_30_days|safe }}, values: {{ sales_last_30_days|safe }} },
+        year: { labels: {{ labels_revenue|safe }}, values: {{ revenue_trend|safe }} }
+    };
 
-    // Parse data from Django context
-    const revenueData = {{ revenue_trend|safe }};
-    const revenueLabels = {{ labels_revenue|safe }};
-    const dailySalesData = {{ daily_sales|safe }};
-    const dailyLabels = {{ daily_labels|safe }};
-    const paymentLabels = {{ payment_labels|safe }};
-    const paymentData = {{ payment_data|safe }};
-    const paymentColors = {{ payment_colors|safe }};
-    const topProductNames = {{ top_product_names|safe }};
-    const topProductQty = {{ top_product_qty|safe }};
-
-    document.addEventListener('DOMContentLoaded', function() {
-        
-        // 1. Revenue Trend Chart (Line Chart)
-        const revenueCtx = document.getElementById('revenueChart');
-        if (revenueCtx) {
-            new Chart(revenueCtx, {
-                type: 'line',
-                data: {
-                    labels: revenueLabels,
-                    datasets: [{
-                        label: 'Monthly Revenue (₹)',
-                        lineTension: 0.4,
-                        backgroundColor: 'rgba(59, 130, 246, 0.05)',
-                        borderColor: '#3b82f6',
-                        pointRadius: 4,
-                        pointBackgroundColor: '#3b82f6',
-                        pointBorderColor: '#fff',
-                        pointHoverRadius: 6,
-                        pointBorderWidth: 2,
-                        data: revenueData,
-                        fill: true,
-                        borderWidth: 3
-                    }]
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    scales: {
-                        y: {
-                            beginAtZero: true,
-                            ticks: {
-                                callback: function(value) {
-                                    return '₹' + value.toLocaleString();
-                                }
-                            },
-                            grid: {
-                                color: 'rgba(0, 0, 0, 0.03)'
-                            }
-                        },
-                        x: {
-                            grid: {
-                                display: false
-                            }
-                        }
-                    },
-                    plugins: {
-                        legend: {
-                            display: false
-                        },
-                        tooltip: {
-                            backgroundColor: 'rgba(0, 0, 0, 0.8)',
-                            padding: 12,
-                            cornerRadius: 6,
-                            callbacks: {
-                                label: function(context) {
-                                    return 'Revenue: ₹' + context.parsed.y.toLocaleString();
-                                }
-                            }
-                        }
-                    }
-                }
-            });
-        }
-
-        // 2. Payment Methods Chart (Doughnut Chart)
-        const paymentCtx = document.getElementById('paymentChart');
-        if (paymentCtx && paymentLabels.length > 0) {
-            new Chart(paymentCtx, {
-                type: 'doughnut',
-                data: {
-                    labels: paymentLabels,
-                    datasets: [{
-                        data: paymentData,
-                        backgroundColor: paymentColors.length > 0 ? paymentColors : [
-                            '#10b981', '#3b82f6', '#8b5cf6', '#f59e0b'
-                        ],
-                        borderColor: '#fff',
-                        borderWidth: 2
-                    }]
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    plugins: {
-                        legend: {
-                            position: 'bottom',
-                            labels: {
-                                padding: 15,
-                                usePointStyle: true,
-                                font: {
-                                    size: 11
-                                }
-                            }
-                        },
-                        tooltip: {
-                            callbacks: {
-                                label: function(context) {
-                                    return context.label + ': ₹' + context.parsed.toLocaleString();
-                                }
-                            }
-                        }
-                    },
-                    cutout: '70%'
-                }
-            });
-        }
-
-        // 3. Daily Sales Chart (Bar Chart)
-        const dailySalesCtx = document.getElementById('dailySalesChart');
-        if (dailySalesCtx) {
-            new Chart(dailySalesCtx, {
-                type: 'bar',
-                data: {
-                    labels: dailyLabels,
-                    datasets: [{
-                        label: 'Daily Revenue (₹)',
-                        backgroundColor: '#36b9cc',
-                        hoverBackgroundColor: '#2c9faf',
-                        borderColor: '#36b9cc',
-                        borderWidth: 1,
-                        data: dailySalesData
-                    }]
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    scales: {
-                        y: {
-                            beginAtZero: true,
-                            ticks: {
-                                callback: function(value) {
-                                    return '₹' + value.toLocaleString();
-                                }
-                            },
-                            grid: {
-                                color: 'rgba(0, 0, 0, 0.03)'
-                            }
-                        },
-                        x: {
-                            grid: {
-                                display: false
-                            }
-                        }
-                    },
-                    plugins: {
-                        legend: {
-                            display: true
-                        },
-                        tooltip: {
-                            callbacks: {
-                                label: function(context) {
-                                    return 'Revenue: ₹' + context.parsed.y.toLocaleString();
-                                }
-                            }
-                        }
-                    }
-                }
-            });
-        }
-
-        // 4. Top Products Chart (Horizontal Bar Chart)
-        const topProductsCtx = document.getElementById('topProductsChart');
-        if (topProductsCtx && topProductNames.length > 0) {
-            new Chart(topProductsCtx, {
-                type: 'bar',
-                data: {
-                    labels: topProductNames,
-                    datasets: [{
-                        label: 'Units Sold',
-                        backgroundColor: [
-                            '#3b82f6', '#10b981', '#8b5cf6', '#f59e0b', '#ef4444'
-                        ].slice(0, topProductNames.length),
-                        hoverBackgroundColor: [
-                            '#2563eb', '#059669', '#7c3aed', '#d97706', '#dc2626'
-                        ].slice(0, topProductNames.length),
-                        borderWidth: 0,
-                        data: topProductQty
-                    }]
-                },
-                options: {
-                    indexAxis: 'y',
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    scales: {
-                        x: {
-                            beginAtZero: true,
-                            grid: {
-                                color: 'rgba(0, 0, 0, 0.03)'
-                            }
-                        },
-                        y: {
-                            grid: {
-                                display: false
-                            }
-                        }
-                    },
-                    plugins: {
-                        legend: {
-                            display: false
-                        },
-                        tooltip: {
-                            callbacks: {
-                                label: function(context) {
-                                    return 'Units: ' + context.parsed.x;
-                                }
-                            }
-                        }
-                    }
-                }
-            });
-        }
-
-        // 5. Dynamic Greeting Hour check
-        const greetingElement = document.getElementById('dashGreeting');
-        if (greetingElement) {
+    document.addEventListener('DOMContentLoaded', function () {
+        const greeting = document.getElementById('dashboardGreeting');
+        if (greeting) {
             const hour = new Date().getHours();
-            let greet = "Good morning";
-            if (hour >= 12 && hour < 17) {
-                greet = "Good afternoon";
-            } else if (hour >= 17) {
-                greet = "Good evening";
-            }
-            greetingElement.innerHTML = `${greet}, {{ request.user.get_user_type_display|default:request.user.user_type|capfirst }} 👋`;
+            const greetingText = hour < 12 ? 'Good morning' : (hour < 17 ? 'Good afternoon' : 'Good evening');
+            greeting.textContent = `${greetingText}, {{ user_role|escapejs }} 👋`;
         }
+
+        const search = document.getElementById('dashboardSearch');
+        document.addEventListener('keydown', function (event) {
+            if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+                event.preventDefault();
+                search.focus();
+            }
+        });
+
+        const salesCanvas = document.getElementById('salesTrendChart');
+        const rangeSelect = document.getElementById('salesTrendRange');
+        let salesChart;
+        if (salesCanvas && window.Chart) {
+            salesChart = new Chart(salesCanvas, {
+                type: 'bar',
+                data: {
+                    labels: trendSeries.week.labels,
+                    datasets: [{
+                        label: 'Sales',
+                        data: trendSeries.week.values,
+                        backgroundColor: ['#87e2b2', '#87e2b2', '#87e2b2', '#87e2b2', '#87e2b2', '#87e2b2', '#08a66a'],
+                        borderRadius: 2,
+                        maxBarThickness: 30
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { display: false } },
+                    scales: {
+                        y: { beginAtZero: true, ticks: { font: { size: 11 }, callback: value => value >= 1000 ? `${value / 1000}K` : value }, grid: { color: '#edf1f6' } },
+                        x: { grid: { display: false }, ticks: { font: { size: 11 } } }
+                    }
+                }
+            });
+            rangeSelect.addEventListener('change', function () {
+                const series = trendSeries[this.value];
+                salesChart.data.labels = series.labels;
+                salesChart.data.datasets[0].data = series.values;
+                salesChart.data.datasets[0].backgroundColor = series.values.map((_, index) =>
+                    index === series.values.length - 1 ? '#08a66a' : '#87e2b2'
+                );
+                salesChart.update();
+            });
+        }
+
+        const paymentLabels = {{ payment_labels|safe }};
+        const paymentData = {{ payment_data|safe }};
+        const paymentColors = {{ payment_colors|safe }};
+        const paymentCanvas = document.getElementById('paymentChart');
+        if (paymentCanvas && window.Chart && paymentData.length) {
+            new Chart(paymentCanvas, {
+                type: 'doughnut',
+                data: { labels: paymentLabels, datasets: [{ data: paymentData, backgroundColor: paymentColors, borderColor: '#fff', borderWidth: 3 }] },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    cutout: '68%',
+                    plugins: {
+                        legend: { position: 'right', labels: { boxWidth: 10, boxHeight: 10, padding: 12, font: { size: 11 } } },
+                        tooltip: { callbacks: { label: context => `${context.label}: ₹${Number(context.parsed).toLocaleString('en-IN')}` } }
+                    }
+                }
+            });
+            document.getElementById('paymentEmpty').hidden = true;
+        }
+
+        const expiryTableBody = document.getElementById('expiryTableBody');
+        let activeExpiryFilter = 'all';
+        function applyExpiryFilter(filter) {
+            activeExpiryFilter = filter;
+            expiryTableBody.classList.remove('expiry-ticker-track');
+            expiryTableBody.style.removeProperty('--expiry-scroll-distance');
+            expiryTableBody.style.removeProperty('--expiry-scroll-duration');
+            expiryTableBody.querySelectorAll('[data-expiry-copy="true"]').forEach(row => row.remove());
+
+            const rows = Array.from(expiryTableBody.querySelectorAll('tr[data-expiry-row]:not([data-expiry-copy="true"])'));
+            rows.forEach(function (row) {
+                const expired = row.dataset.expired === 'true';
+                const days = Number(row.dataset.days);
+                const visible = filter === 'all' ||
+                    (filter === 'expired' && expired) ||
+                    (filter === '30' && !expired && days <= 30) ||
+                    (filter === '60' && !expired && days <= 60) ||
+                    (filter === '90' && !expired);
+                row.hidden = !visible;
+            });
+
+            const visibleRows = rows.filter(row => !row.hidden);
+            if (visibleRows.length > 4 && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+                const scrollDistance = visibleRows.reduce((total, row) => total + row.getBoundingClientRect().height, 0);
+                visibleRows.forEach(function (row) {
+                    const copy = row.cloneNode(true);
+                    copy.dataset.expiryCopy = 'true';
+                    expiryTableBody.appendChild(copy);
+                });
+                expiryTableBody.style.setProperty('--expiry-scroll-distance', `-${scrollDistance}px`);
+                expiryTableBody.style.setProperty('--expiry-scroll-duration', `${Math.max(14, visibleRows.length * 1.4)}s`);
+                expiryTableBody.classList.add('expiry-ticker-track');
+            }
+        }
+        window.refreshDashboardExpiryTicker = function () {
+            applyExpiryFilter(activeExpiryFilter);
+        };
+        document.querySelectorAll('[data-expiry-filter]').forEach(function (button) {
+            button.addEventListener('click', function () {
+                document.querySelectorAll('[data-expiry-filter]').forEach(item => item.classList.remove('active'));
+                this.classList.add('active');
+                applyExpiryFilter(this.dataset.expiryFilter);
+            });
+        });
+        applyExpiryFilter('all');
     });
 
-    // ── Live Dashboard Polling ──────────────────────────────────
-    (function startDashboardPolling() {
-        const POLL_INTERVAL = 30000; // 30 seconds
-        async function fetchStats() {
-            try {
-                const res = await fetch('/api/dashboard-stats/?period={{ period }}', { credentials: 'same-origin' });
-                if (!res.ok) return;
-                const d = await res.json();
+    function getCsrfToken() {
+        const item = document.cookie.split('; ').find(row => row.startsWith('csrftoken='));
+        return item ? decodeURIComponent(item.split('=')[1]) : '';
+    }
 
-                const rev  = document.getElementById('dashRevenue');
-                const txn  = document.getElementById('dashTransactions');
-                const cust = document.getElementById('dashCustomers');
-                const low  = document.getElementById('dashLowStock');
-
-                function flash(el) {
-                    if (!el) return;
-                    el.style.transition = 'color 0.3s';
-                    el.style.color = '#10b981';
-                    setTimeout(() => el.style.color = '', 800);
-                }
-
-                if (rev) {
-                    const newVal = '₹' + d.period_revenue.toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
-                    if (rev.textContent !== newVal) { rev.textContent = newVal; flash(rev); }
-                }
-                if (txn) {
-                    const newVal = String(d.period_transactions);
-                    if (txn.textContent !== newVal) { txn.textContent = newVal; flash(txn); }
-                }
-                if (cust) {
-                    const newVal = String(d.total_customers);
-                    if (cust.textContent !== newVal) { cust.textContent = newVal; flash(cust); }
-                }
-                if (low) {
-                    low.innerHTML = '<i class="bi bi-arrow-down-short fs-5 lh-1"></i> ' + d.low_stock_count + ' Low Stock';
-                }
-            } catch (e) {
-                // Silently ignore network errors during polling
-            }
-        }
-
-        setTimeout(function loop() {
-            fetchStats();
-            setTimeout(loop, POLL_INTERVAL);
-        }, 5000);
-    })();
-
-    // ── Auto-Scroll Loop for Expiry Alerts (Seamless Infinite CSS Marquee Ticker) ──
-    (function initExpiryAutoTicker() {
-        document.addEventListener('DOMContentLoaded', function() {
-            // Show/hide Clear Expired button on load
-            const expiredItems = document.querySelectorAll('.expired-bg');
-            if (expiredItems.length > 0) {
-                const btn = document.getElementById('clearAllExpiredBtn');
-                if (btn) btn.style.display = 'inline-block';
-            }
-
-            const track = document.getElementById('expiryTickerTrack');
-            if (!track) return;
-
-            const items = track.querySelectorAll('.expiry-item');
-            if (items.length < 4) return;
-
-            items.forEach(function(item) {
-                track.appendChild(item.cloneNode(true));
-            });
-
-            const duration = Math.max(16, items.length * 1.5);
-            track.style.animationDuration = duration + 's';
-            track.classList.add('ticker-animated-track');
-        });
-    })();
-
-    // ── Discard Expired Stock Actions ──
     async function removeExpiredBatch(batchId) {
-        if (!confirm('Are you sure you want to write-off this expired batch from stock?')) return;
-        
+        if (!confirm('Write off this expired batch from stock?')) return;
         try {
             const response = await fetch('/api/stock/remove-expired-batch/', {
                 method: 'POST',
+                credentials: 'same-origin',
                 headers: {
                     'Content-Type': 'application/json',
-                    'X-CSRFToken': getCookie('csrftoken') || '{{ csrf_token }}',
+                    'X-CSRFToken': getCsrfToken(),
                     'X-Requested-With': 'XMLHttpRequest'
                 },
                 body: JSON.stringify({ batch_id: batchId })
             });
             const result = await response.json();
-            if (result.success) {
-                // Fade out and remove all elements for this batch
-                const rows = document.querySelectorAll(`[id="batch-row-${batchId}"]`);
-                rows.forEach(r => {
-                    r.style.transition = 'all 0.4s ease';
-                    r.style.opacity = '0';
-                    r.style.height = '0';
-                    r.style.padding = '0';
-                    setTimeout(() => r.remove(), 400);
-                });
-                
-                // Update count badge
-                const countBadge = document.getElementById('expiryBadgeCount');
-                if (countBadge) {
-                    let currentCount = parseInt(countBadge.textContent) || 0;
-                    currentCount = Math.max(0, currentCount - 1);
-                    countBadge.textContent = currentCount + ' Items';
-                }
-                
-                // Check if any expired items are left
-                setTimeout(() => {
-                    const expiredRemaining = document.querySelectorAll('.expired-bg');
-                    if (expiredRemaining.length === 0) {
-                        const btn = document.getElementById('clearAllExpiredBtn');
-                        if (btn) btn.style.display = 'none';
-                    }
-                }, 500);
-            } else {
-                alert('Error: ' + (result.error || 'Failed to remove batch'));
+            if (!response.ok || !result.success) {
+                alert(result.error || 'Could not remove the expired batch.');
+                return;
             }
-        } catch (e) {
-            alert('Error removing batch.');
-        }
-    }
-
-    async function removeAllExpiredBatches() {
-        if (!confirm('Are you sure you want to write-off ALL expired batches currently in stock?')) return;
-        
-        try {
-            const response = await fetch('/api/stock/remove-expired-batch/', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRFToken': getCookie('csrftoken') || '{{ csrf_token }}',
-                    'X-Requested-With': 'XMLHttpRequest'
-                },
-                body: JSON.stringify({ action: 'clear_all' })
-            });
-            const result = await response.json();
-            if (result.success) {
-                // Fade out and remove all expired elements
-                const expiredRows = document.querySelectorAll('.expired-bg');
-                expiredRows.forEach(r => {
-                    r.style.transition = 'all 0.4s ease';
-                    r.style.opacity = '0';
-                    r.style.height = '0';
-                    r.style.padding = '0';
-                    setTimeout(() => r.remove(), 400);
-                });
-                
-                // Update badge count
-                const countBadge = document.getElementById('expiryBadgeCount');
-                if (countBadge) {
-                    const remainingCount = document.querySelectorAll('.expiry-item:not(.expired-bg)').length;
-                    countBadge.textContent = remainingCount + ' Items';
-                }
-                
-                // Hide button
-                const btn = document.getElementById('clearAllExpiredBtn');
-                if (btn) btn.style.display = 'none';
-            } else {
-                alert('Error: ' + (result.error || 'Failed to clear expired batches'));
-            }
-        } catch (e) {
-            alert('Error clearing expired batches.');
+            document.querySelectorAll(`[data-expiry-row="${batchId}"]`).forEach(row => row.remove());
+            if (window.refreshDashboardExpiryTicker) window.refreshDashboardExpiryTicker();
+        } catch {
+            alert('Could not reach the server to remove the expired batch.');
         }
     }
 </script>
-{% endblock %}
+{% endblock content %}

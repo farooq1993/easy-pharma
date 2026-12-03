@@ -2,11 +2,12 @@ from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
 from django.contrib.auth.decorators import login_required
 from django.views.decorators.http import require_http_methods, require_POST
+from django.http import JsonResponse
 from easypharma.models import User, UserPermission, ActivityLog
 from django.contrib import messages
-from easypharma.models.sales import SaleInvoice, Customer, SaleItem
+from easypharma.models.sales import SaleInvoice, Customer, SaleItem, PrescriptionReminder
 from easypharma.models.Items import Products
-from django.db.models import Sum, Count, Q, F, DecimalField, ExpressionWrapper
+from django.db.models import Sum, Count, Q, F, DecimalField, ExpressionWrapper, Case, When, Value
 from django.db.models.functions import TruncDate
 from datetime import date, timedelta
 from tenants.models import Tenant
@@ -610,7 +611,7 @@ def home_view(request):
         messages.warning(request, "No pharmacy linked to your account. Please assign one in Admin.")
     
     tenant_id = request.tenant.id if request.tenant else 0
-    cache_key = f"dashboard_home_context:{tenant_id}:{period}"
+    cache_key = f"dashboard_dynamic_context_v9:{tenant_id}:{period}"
     
     context = cache.get(cache_key)
     if context is None:
@@ -618,220 +619,604 @@ def home_view(request):
         if period == 'month':
             start_date = today.replace(day=1)
             period_label = 'This Month'
+            period_days = (today - start_date).days + 1
         elif period == 'year':
             start_date = today.replace(month=1, day=1)
             period_label = 'This Year'
-        else:
+            period_days = (today - start_date).days + 1
+        elif period == '7days':
+            start_date = today - timedelta(days=6)
+            period_label = 'Last 7 Days'
+            period_days = 7
+        elif period == '30days':
+            start_date = today - timedelta(days=29)
+            period_label = 'Last 30 Days'
+            period_days = 30
+        elif period == 'yesterday':
+            start_date = today - timedelta(days=1)
+            period_label = 'Yesterday'
+            period_days = 1
+        elif period == 'today':
             start_date = today
             period_label = 'Today'
+            period_days = 1
+        elif period == 'all':
+            start_date = date(2020, 1, 1)
+            period_label = 'All Time'
+            period_days = 365
+        else:
+            period = 'today'
+            start_date = today
+            period_label = 'Today'
+            period_days = 1
 
-        # Period Stats
-        period_revenue = SaleInvoice.objects.filter(
-            tenant=request.tenant, 
-            created_at__date__gte=start_date,
-            created_at__date__lte=today
-        ).aggregate(Sum('total_amount'))['total_amount__sum'] or 0
+        # Dynamic Sales Revenue & Invoices for active tenant
+        sales_qs = SaleInvoice.objects.filter(tenant=request.tenant) if request.tenant else SaleInvoice.objects.none()
+        if period == 'yesterday':
+            sales_qs = sales_qs.filter(created_at__date=start_date)
+        elif period != 'all':
+            sales_qs = sales_qs.filter(created_at__date__gte=start_date, created_at__date__lte=today)
 
-        period_transactions = SaleInvoice.objects.filter(
-            tenant=request.tenant, 
-            created_at__date__gte=start_date,
-            created_at__date__lte=today
-        ).count()
-
-        new_customers_period = Customer.objects.filter(
+        period_revenue = float(sales_qs.aggregate(Sum('total_amount'))['total_amount__sum'] or 0)
+        period_transactions = sales_qs.count()
+        average_bill_value = round(period_revenue / period_transactions, 2) if period_transactions else 0
+        items_sold = SaleItem.objects.filter(
             tenant=request.tenant,
-            created_at__date__gte=start_date,
-            created_at__date__lte=today
-        ).count()
+            sale_invoice__in=sales_qs,
+        ).aggregate(total=Sum('quantity'))['total'] or 0
 
-        # Basic Stats
-        today_revenue = SaleInvoice.objects.filter(tenant=request.tenant, created_at__date=today).aggregate(Sum('total_amount'))['total_amount__sum'] or 0
-        total_customers = Customer.objects.filter(tenant=request.tenant).count()
-        prescriptions_count = SaleInvoice.objects.filter(tenant=request.tenant, created_at__date=today).count()
-        
-        # Expiry Alert (within 90 days)
+        # Dynamic Purchases for active tenant
+        from easypharma.models.purchase_invoice import PurchaseInvoice
+        purch_qs = PurchaseInvoice.objects.filter(tenant=request.tenant) if request.tenant else PurchaseInvoice.objects.none()
+        if period == 'yesterday':
+            purch_qs = purch_qs.filter(purchase_date=start_date)
+        elif period != 'all':
+            purch_qs = purch_qs.filter(purchase_date__gte=start_date, purchase_date__lte=today)
+
+        period_purchases = float(purch_qs.aggregate(Sum('total_amount'))['total_amount__sum'] or 0)
+
+        # Dynamic Gross Profit & Margin
+        gross_profit = round(period_revenue - period_purchases, 2)
+        if period_revenue > 0:
+            gross_margin = round((gross_profit / period_revenue) * 100, 1)
+        else:
+            gross_margin = 0.0
+
+        # Dynamic Customers count for this tenant
+        total_customers = Customer.objects.filter(tenant=request.tenant).count() if request.tenant else 0
+        customers_with_names = sales_qs.exclude(
+            patient_name__isnull=True
+        ).exclude(patient_name__exact='').values('patient_name').distinct().count()
+        customers_without_names = sales_qs.filter(
+            Q(patient_name__isnull=True) | Q(patient_name__exact='')
+        ).exclude(customer__isnull=True).values('customer_id').distinct().count()
+        customers_served = customers_with_names + customers_without_names
+        new_customers_period = 0
+        if request.tenant:
+            if period == 'yesterday':
+                new_customers_period = Customer.objects.filter(tenant=request.tenant, created_at__date=start_date).count()
+            elif period != 'all':
+                new_customers_period = Customer.objects.filter(tenant=request.tenant, created_at__date__gte=start_date, created_at__date__lte=today).count()
+            else:
+                new_customers_period = total_customers
+
+        # Dynamic Sales Growth vs previous period
+        sales_growth_str = "0.0%"
+        if period != 'all' and request.tenant:
+            prev_start = start_date - timedelta(days=period_days)
+            prev_end = start_date - timedelta(days=1)
+            prev_sales = float(SaleInvoice.objects.filter(
+                tenant=request.tenant,
+                created_at__date__gte=prev_start,
+                created_at__date__lte=prev_end
+            ).aggregate(Sum('total_amount'))['total_amount__sum'] or 0)
+            if prev_sales > 0:
+                growth_val = round(((period_revenue - prev_sales) / prev_sales) * 100, 1)
+                sales_growth_str = f"+{growth_val}%" if growth_val >= 0 else f"{growth_val}%"
+            elif period_revenue > 0:
+                sales_growth_str = "+100%"
+            else:
+                sales_growth_str = "0.0%"
+        elif period == 'all':
+            sales_growth_str = "All-Time"
+
+        # Dynamic Purchase Growth
+        purchase_growth_str = "0.0%"
+        if period != 'all' and request.tenant:
+            prev_start = start_date - timedelta(days=period_days)
+            prev_end = start_date - timedelta(days=1)
+            prev_purch = float(PurchaseInvoice.objects.filter(
+                tenant=request.tenant,
+                purchase_date__gte=prev_start,
+                purchase_date__lte=prev_end
+            ).aggregate(Sum('total_amount'))['total_amount__sum'] or 0)
+            if prev_purch > 0:
+                pgrowth_val = round(((period_purchases - prev_purch) / prev_purch) * 100, 1)
+                purchase_growth_str = f"+{pgrowth_val}%" if pgrowth_val >= 0 else f"{pgrowth_val}%"
+            elif period_purchases > 0:
+                purchase_growth_str = "+100%"
+            else:
+                purchase_growth_str = "0.0%"
+        elif period == 'all':
+            purchase_growth_str = "All-Time"
+
+        customer_growth_str = f"+{new_customers_period}"
+
+        # Dynamic Stock Status
         from easypharma.models.stock import StockBatch
-        expiry_limit = today + timedelta(days=90)
-        near_expiry_batches = StockBatch.objects.filter(
-            tenant=request.tenant,
-            expiry_date__lte=expiry_limit,
-            current_quantity__gt=0
-        ).select_related('product').order_by('expiry_date')[:100]
+        active_batches = StockBatch.objects.filter(tenant=request.tenant, current_quantity__gt=0) if request.tenant else StockBatch.objects.none()
+        total_active_batches = active_batches.count()
 
-        # Top Doctors by Sales (respect period)
-        top_doctors = SaleInvoice.objects.filter(
+        current_month_start = today.replace(day=1)
+        expiry_cutoff = today + timedelta(days=90)
+        near_expiry_qs = active_batches.filter(expiry_date__lte=expiry_cutoff)
+        expired_batches_qs = near_expiry_qs.filter(expiry_date__lt=current_month_start)
+        upcoming_batches_qs = near_expiry_qs.filter(expiry_date__gte=current_month_start)
+        expired_count = expired_batches_qs.count()
+        upcoming_expiry_count = upcoming_batches_qs.count()
+        near_expiry_count = expired_count + upcoming_expiry_count
+        exp_30_count = upcoming_batches_qs.filter(expiry_date__lte=today + timedelta(days=30)).count()
+        exp_60_count = upcoming_batches_qs.filter(
+            expiry_date__gt=today + timedelta(days=30),
+            expiry_date__lte=today + timedelta(days=60),
+        ).count()
+        exp_90_count = upcoming_batches_qs.filter(expiry_date__gt=today + timedelta(days=60)).count()
+        low_stock_count = active_batches.filter(current_quantity__lte=10).count()
+        all_products_count = Products.objects.filter(tenant=request.tenant).count() if request.tenant else 0
+        products_with_stock = active_batches.values_list('product_id', flat=True).distinct().count()
+        out_of_stock_count = max(0, all_products_count - products_with_stock)
+        stock_by_product = StockBatch.objects.filter(
+            tenant=request.tenant
+        ).values('product_id').annotate(total_quantity=Sum('current_quantity')) if request.tenant else []
+        stocked_products = stock_by_product.filter(total_quantity__gt=0) if request.tenant else []
+        inventory_in_stock_count = stock_by_product.filter(total_quantity__gte=50).count() if request.tenant else 0
+        inventory_low_stock_count = stock_by_product.filter(
+            total_quantity__gt=0,
+            total_quantity__lt=50,
+        ).count() if request.tenant else 0
+        inventory_out_of_stock_count = max(
+            0,
+            all_products_count - stocked_products.count(),
+        ) if request.tenant else 0
+
+        in_stock_count = max(0, total_active_batches - low_stock_count)
+
+        total_stock_items = total_active_batches if total_active_batches > 0 else all_products_count
+        denom = max(1, total_stock_items)
+
+        in_stock_pct = round((in_stock_count / denom) * 100, 1)
+        low_stock_pct = round((low_stock_count / denom) * 100, 1)
+        out_of_stock_pct = round((out_of_stock_count / max(1, all_products_count)) * 100, 1) if all_products_count else 0.0
+        near_expiry_pct = round((near_expiry_count / denom) * 100, 1)
+
+        # Show upcoming batches before expired ones so old stock cannot fill the whole table.
+        upcoming_batches = list(
+            upcoming_batches_qs.select_related('product').order_by('expiry_date')[:80]
+        )
+        expired_batch_limit = 100 - len(upcoming_batches) if len(upcoming_batches) < 80 else 20
+        expired_batches = list(
+            expired_batches_qs.select_related('product').order_by('-expiry_date')[:expired_batch_limit]
+        )
+        near_expiry_qs = upcoming_batches + expired_batches
+        near_expiry_batches = []
+        stock_value_expression = ExpressionWrapper(
+            F('current_quantity') * Case(
+                When(mrp__gt=0, then=F('mrp')),
+                When(sale_price__gt=0, then=F('sale_price')),
+                default=F('purchase_price'),
+                output_field=DecimalField(max_digits=10, decimal_places=2),
+            ),
+            output_field=DecimalField(max_digits=12, decimal_places=2),
+        )
+        upcoming_stock_value = float(
+            upcoming_batches_qs.aggregate(total=Sum(stock_value_expression))['total'] or 0
+        )
+        expired_stock_value = float(
+            expired_batches_qs.aggregate(total=Sum(stock_value_expression))['total'] or 0
+        )
+        for b in near_expiry_qs:
+            days = (b.expiry_date - today).days if b.expiry_date else 0
+            is_expired = b.is_expired
+            cat = 'expired' if is_expired else '61-90'
+            val = float(b.current_quantity) * float(b.mrp or b.sale_price or b.purchase_price or 0)
+            if not is_expired and days <= 30:
+                cat = '<=30'
+            elif not is_expired and days <= 60:
+                cat = '31-60'
+
+            near_expiry_batches.append({
+                'id': b.id,
+                'product_name': b.product.product_name if b.product else 'Unknown Product',
+                'batch_number': b.batch_number or 'N/A',
+                'expiry_date': b.expiry_date.strftime('%d %b %Y') if b.expiry_date else 'N/A',
+                'days_left': days,
+                'is_expired': is_expired,
+                'stock': b.current_quantity,
+                'mrp': float(b.mrp or b.sale_price or 0),
+                'total_value': round(val, 2),
+                'category': cat,
+            })
+        near_expiry_total_val = upcoming_stock_value + expired_stock_value
+        near_expiry_total_val = round(near_expiry_total_val, 2)
+        upcoming_stock_value = round(upcoming_stock_value, 2)
+        expired_stock_value = round(expired_stock_value, 2)
+
+        # Dynamic Sales & Purchase Trend Chart (6 buckets)
+        step = 5
+        if period in ['today', 'yesterday', '7days']:
+            step = 1
+        elif period in ['year', 'all']:
+            step = 30
+
+        trend_labels = []
+        trend_sales = []
+        trend_purchase = []
+
+        for i in range(5, -1, -1):
+            b_end = today - timedelta(days=i * step)
+            b_start = b_end - timedelta(days=step - 1)
+            
+            s_sum = float(SaleInvoice.objects.filter(
+                tenant=request.tenant,
+                created_at__date__gte=b_start,
+                created_at__date__lte=b_end
+            ).aggregate(Sum('total_amount'))['total_amount__sum'] or 0) if request.tenant else 0.0
+            
+            p_sum = float(PurchaseInvoice.objects.filter(
+                tenant=request.tenant,
+                purchase_date__gte=b_start,
+                purchase_date__lte=b_end
+            ).aggregate(Sum('total_amount'))['total_amount__sum'] or 0) if request.tenant else 0.0
+            
+            trend_labels.append(b_end.strftime('%d %b'))
+            trend_sales.append(round(s_sum, 2))
+            trend_purchase.append(round(p_sum, 2))
+
+        # Dashboard chart data expected by the restored template.
+        first_month_index = today.year * 12 + today.month - 1 - 11
+        first_month_year, first_month = divmod(first_month_index, 12)
+        first_month_date = date(first_month_year, first_month + 1, 1)
+        monthly_sales = SaleInvoice.objects.filter(
             tenant=request.tenant,
-            created_at__date__gte=start_date,
-            created_at__date__lte=today
-        ).exclude(doctor_name__isnull=True).exclude(doctor_name__exact='').values('doctor_name').annotate(
-            total_bills=Count('id'),
-            total_sales=Sum('total_amount')
-        ).order_by('-total_sales')[:5]
-        
-        # Low stock logic (optimized with caching)
-        low_stock_count = get_low_stock_count(request.tenant)
-        
-        # Monthly Revenue Trend (Last 12 months in single query)
-        twelve_months_ago = today.replace(day=1) - timedelta(days=11*30)
-        twelve_months_ago = twelve_months_ago.replace(day=1)
-        
-        monthly_sales = list(SaleInvoice.objects.filter(
-            tenant=request.tenant,
-            created_at__date__gte=twelve_months_ago,
-            created_at__date__lte=today
+            created_at__date__gte=first_month_date,
+            created_at__date__lte=today,
         ).annotate(
             month=TruncMonth('created_at')
         ).values('month').annotate(
             total=Sum('total_amount')
-        ).order_by('month'))
-        
+        ) if request.tenant else []
+        monthly_sales_map = {
+            (item['month'].year, item['month'].month): float(item['total'] or 0)
+            for item in monthly_sales
+            if item['month']
+        }
         revenue_trend = []
         labels_revenue = []
-        monthly_sales_map = {item['month'].date().replace(day=1): item['total'] for item in monthly_sales if item['month']}
-        
-        for i in range(11, -1, -1):
-            month_start_trend = today.replace(day=1) - timedelta(days=i*30)
-            month_start_trend = month_start_trend.replace(day=1)
-            
-            monthly_revenue = monthly_sales_map.get(month_start_trend, 0)
-            revenue_trend.append(float(monthly_revenue))
-            labels_revenue.append(month_start_trend.strftime('%b'))
-        
-        # Sales by Payment Method (respect period)
-        payment_methods = SaleInvoice.objects.filter(
+        for offset in range(11, -1, -1):
+            month_index = today.year * 12 + today.month - 1 - offset
+            year, month_index = divmod(month_index, 12)
+            month = month_index + 1
+            revenue_trend.append(monthly_sales_map.get((year, month), 0.0))
+            labels_revenue.append(date(year, month, 1).strftime('%b'))
+
+        payment_methods = sales_qs.values('payment_mode').annotate(
+            total=Sum('total_amount')
+        ).order_by('payment_mode')
+        payment_colors_by_method = {
+            'Cash': '#1cc88a',
+            'Card': '#4e73df',
+            'UPI': '#36b9cc',
+            'Credit': '#f6c23e',
+        }
+        payment_labels = [item['payment_mode'] for item in payment_methods]
+        payment_data = [float(item['total'] or 0) for item in payment_methods]
+        payment_colors = [
+            payment_colors_by_method.get(method, '#858796')
+            for method in payment_labels
+        ]
+
+        thirty_days_ago = today - timedelta(days=29)
+        daily_sales_data = SaleInvoice.objects.filter(
             tenant=request.tenant,
-            created_at__date__gte=start_date,
-            created_at__date__lte=today
-        ).values('payment_mode').annotate(count=Count('id'), total=Sum('total_amount'))
-        
-        payment_labels = []
-        payment_data = []
-        payment_colors = {'Cash': '#1cc88a', 'Card': '#4e73df', 'UPI': '#36b9cc', 'Credit': '#f6c23e'}
-        for method in payment_methods:
-            payment_labels.append(method['payment_mode'])
-            payment_data.append(float(method['total'] or 0))
-        
-        # Daily Sales for Last 7 days (in single query)
-        seven_days_ago = today - timedelta(days=6)
-        
-        daily_sales_data = list(SaleInvoice.objects.filter(
-            tenant=request.tenant,
-            created_at__date__gte=seven_days_ago,
-            created_at__date__lte=today
+            created_at__date__gte=thirty_days_ago,
+            created_at__date__lte=today,
         ).annotate(
             day=TruncDate('created_at')
         ).values('day').annotate(
             total=Sum('total_amount')
-        ).order_by('day'))
+        ) if request.tenant else []
+        daily_sales_map = {
+            item['day']: float(item['total'] or 0)
+            for item in daily_sales_data
+            if item['day']
+        }
+        sales_last_30_days = []
+        labels_last_30_days = []
+        for offset in range(29, -1, -1):
+            day = today - timedelta(days=offset)
+            sales_last_30_days.append(daily_sales_map.get(day, 0.0))
+            labels_last_30_days.append(day.strftime('%d %b'))
+        daily_sales = sales_last_30_days[-7:]
+        daily_labels = [(today - timedelta(days=offset)).strftime('%a') for offset in range(6, -1, -1)]
+
+        # Dynamic Top Selling Products
+        top_selling_qs = SaleItem.objects.filter(tenant=request.tenant) if request.tenant else SaleItem.objects.none()
+        if period != 'all':
+            top_selling_qs = top_selling_qs.filter(
+                sale_invoice__created_at__date__gte=start_date,
+                sale_invoice__created_at__date__lte=today
+            )
         
-        daily_sales_map = {item['day']: item['total'] for item in daily_sales_data if item['day']}
-        
-        daily_sales = []
-        daily_labels = []
-        for i in range(6, -1, -1):
-            day = today - timedelta(days=i)
-            day_revenue = daily_sales_map.get(day, 0)
-            daily_sales.append(float(day_revenue))
-            daily_labels.append(day.strftime('%a'))
-        
-        # Top 5 Selling Products (respect period)
-        top_products = SaleItem.objects.filter(
-            tenant=request.tenant,
-            sale_invoice__created_at__date__gte=start_date,
-            sale_invoice__created_at__date__lte=today
-        ).values('product__product_name').annotate(
+        top_products_data = list(top_selling_qs.values('product__product_name').annotate(
             total_qty=Sum('quantity'),
             total_revenue=Sum('total_amount')
-        ).order_by('-total_qty')[:5]
-        
-        top_product_names = [p['product__product_name'][:15] for p in top_products]
-        top_product_qty = [p['total_qty'] for p in top_products]
-        
-        # Total Inventory Value - Make it consistent with Stock Report
-        inventory_value = StockBatch.objects.filter(
-            tenant=request.tenant,
-            current_quantity__gt=0
-        ).aggregate(
+        ).order_by('-total_qty')[:5])
+
+        # If no sales in current period, get top selling overall for tenant
+        if not top_products_data and request.tenant:
+            top_products_data = list(SaleItem.objects.filter(tenant=request.tenant).values('product__product_name').annotate(
+                total_qty=Sum('quantity'),
+                total_revenue=Sum('total_amount')
+            ).order_by('-total_qty')[:5])
+
+        top_products = []
+        for tp in top_products_data:
+            top_products.append({
+                'product_name': tp['product__product_name'] or 'Medicine',
+                'total_qty': tp['total_qty'] or 0,
+                'total_revenue': float(tp['total_revenue'] or 0)
+            })
+        top_product_names = [product['product_name'][:15] for product in top_products]
+        top_product_qty = [product['total_qty'] for product in top_products]
+
+        inventory_value = active_batches.aggregate(
             total_value=Sum(
                 ExpressionWrapper(
-                    F('current_quantity') * (F('purchase_price') / F('product__conversion_factor')),
+                    F('current_quantity') * (
+                        F('purchase_price') / Case(
+                            When(product__conversion_factor__gt=0, then=F('product__conversion_factor')),
+                            default=Value(1),
+                            output_field=DecimalField(max_digits=10, decimal_places=2),
+                        )
+                    ),
                     output_field=DecimalField(max_digits=12, decimal_places=2)
                 )
             )
         )['total_value'] or 0
-        
-        # Customer Growth (Last 7 days)
-        new_customers_week = Customer.objects.filter(
-            tenant=request.tenant,
-            created_at__date__gte=today - timedelta(days=7)
-        ).count()
-        
-        # Total Sales (respect period)
-        total_sales_30 = SaleInvoice.objects.filter(
-            tenant=request.tenant,
-            created_at__date__gte=start_date,
-            created_at__date__lte=today
-        ).count()
-        
-        # Month to Date Revenue
-        month_start = today.replace(day=1)
-        mtd_revenue = SaleInvoice.objects.filter(
-            tenant=request.tenant,
-            created_at__date__gte=month_start,
-            created_at__date__lte=today
-        ).aggregate(Sum('total_amount'))['total_amount__sum'] or 0
-        
-        # Month to Date Purchases
-        from easypharma.models.purchase_invoice import PurchaseInvoice
-        mtd_purchases = PurchaseInvoice.objects.filter(
-            tenant=request.tenant,
-            purchase_date__gte=month_start,
-            purchase_date__lte=today
-        ).aggregate(Sum('total_amount'))['total_amount__sum'] or 0
 
-        # Total Products in inventory
-        total_products = Products.objects.filter(tenant=request.tenant).count()
+        customer_due_qs = SaleInvoice.objects.filter(
+            tenant=request.tenant,
+            total_amount__gt=F('paid_amount'),
+        ) if request.tenant else SaleInvoice.objects.none()
+        customer_due_named_count = customer_due_qs.exclude(
+            patient_name__isnull=True
+        ).exclude(patient_name__exact='').values('patient_name').distinct().count()
+        customer_due_unnamed_count = customer_due_qs.filter(
+            Q(patient_name__isnull=True) | Q(patient_name__exact='')
+        ).exclude(customer__isnull=True).values('customer_id').distinct().count()
+        customer_due_count = customer_due_named_count + customer_due_unnamed_count
+        customer_due_total = customer_due_qs.aggregate(
+            total=Sum(ExpressionWrapper(
+                F('total_amount') - F('paid_amount'),
+                output_field=DecimalField(max_digits=12, decimal_places=2),
+            ))
+        )['total'] or 0
+
+        purchase_pending_qs = PurchaseInvoice.objects.filter(
+            tenant=request.tenant,
+            payment_mode='Credit',
+            total_amount__gt=F('paid_amount'),
+        ) if request.tenant else PurchaseInvoice.objects.none()
+        purchase_pending_count = purchase_pending_qs.count()
+        supplier_due_total = purchase_pending_qs.aggregate(
+            total=Sum(ExpressionWrapper(
+                F('total_amount') - F('paid_amount'),
+                output_field=DecimalField(max_digits=12, decimal_places=2),
+            ))
+        )['total'] or 0
+
+        reminder_qs = PrescriptionReminder.objects.filter(
+            tenant=request.tenant,
+            status='pending',
+            reminder_date__gte=today,
+            reminder_date__lte=today + timedelta(days=30),
+        ) if request.tenant else PrescriptionReminder.objects.none()
+        refill_due_count = reminder_qs.count()
+
+        recent_sales_items = SaleItem.objects.filter(
+            tenant=request.tenant,
+            sale_invoice__created_at__date__gte=today - timedelta(days=90),
+            sale_invoice__created_at__date__lte=today,
+        ).values('product_id').distinct() if request.tenant else SaleItem.objects.none()
+        slow_moving_counts = {
+            'days_30_60': SaleItem.objects.filter(
+                tenant=request.tenant,
+                sale_invoice__created_at__date__gte=today - timedelta(days=60),
+                sale_invoice__created_at__date__lt=today - timedelta(days=30),
+            ).values('product_id').distinct().count() if request.tenant else 0,
+            'days_60_90': SaleItem.objects.filter(
+                tenant=request.tenant,
+                sale_invoice__created_at__date__gte=today - timedelta(days=90),
+                sale_invoice__created_at__date__lt=today - timedelta(days=60),
+            ).values('product_id').distinct().count() if request.tenant else 0,
+            'over_90': stocked_products.exclude(
+                product_id__in=recent_sales_items
+            ).count() if request.tenant else 0,
+        }
+
+        # Dynamic AI Purchase Suggestions based on REAL low-stock batches
+        low_stock_qs = StockBatch.objects.filter(
+            tenant=request.tenant,
+            current_quantity__gt=0,
+            current_quantity__lte=25
+        ).select_related('product').order_by('current_quantity')[:4] if request.tenant else []
+
+        from easypharma.models.purchase_invoice import PurchaseItem
+
+        icons = ['bi-capsule', 'bi-capsule-pill', 'bi-prescription2', 'bi-droplet-half']
+        bg_classes = ['ai-box-blue', 'ai-box-orange', 'ai-box-purple', 'ai-box-blue']
+
+        ai_purchase_suggestions = []
+        for idx, b in enumerate(low_stock_qs):
+            suggested_buy = max(50, 100 - b.current_quantity)
+            supplier_items = PurchaseItem.objects.filter(
+                tenant=request.tenant,
+                product_id=b.product_id,
+                purchase_invoice__tenant=request.tenant,
+                purchase_invoice__supplier__isnull=False,
+                purchase_invoice__supplier__tenant=request.tenant,
+            ).select_related(
+                'purchase_invoice__supplier'
+            ).order_by('-purchase_invoice__created_at', '-id')
+
+            seen_supplier_ids = set()
+            best_supplier_name = None
+            best_unit_profit = None
+            for purchase_item in supplier_items:
+                supplier = purchase_item.purchase_invoice.supplier
+                if supplier.id in seen_supplier_ids:
+                    continue
+                seen_supplier_ids.add(supplier.id)
+
+                unit_profit = purchase_item.sale_price - purchase_item.purchase_price
+                if best_unit_profit is None or unit_profit > best_unit_profit:
+                    best_supplier_name = supplier.name
+                    best_unit_profit = unit_profit
+
+            ai_purchase_suggestions.append({
+                'name': b.product.product_name if b.product else 'Medicine',
+                'stock': b.current_quantity,
+                'buy_qty': suggested_buy,
+                'supplier_name': best_supplier_name or 'Not available',
+                'unit_profit': float(best_unit_profit) if best_unit_profit is not None else None,
+                'bg_class': bg_classes[idx % len(bg_classes)],
+                'icon': icons[idx % len(icons)],
+            })
+
+        # Dynamic Compliance status
+        has_h1 = Products.objects.filter(tenant=request.tenant, product_schedule__schedule_name__icontains='H1').exists() if request.tenant else False
+        has_h = Products.objects.filter(tenant=request.tenant, product_schedule__schedule_name__icontains='H').exclude(product_schedule__schedule_name__icontains='H1').exists() if request.tenant else False
+        has_narcotic = Products.objects.filter(tenant=request.tenant, product_schedule__schedule_name__icontains='Narcotic').exists() if request.tenant else False
+
+        # Dynamic Business Health Score
+        score = 50
+        if period_revenue > 0:
+            score += 20
+        if in_stock_pct >= 70:
+            score += 15
+        elif in_stock_pct >= 40:
+            score += 10
+        if near_expiry_count <= 20:
+            score += 10
+        if total_active_batches > 0:
+            score += 5
+        business_score = min(98, max(45, score))
+
+        # Dynamic Tenant details - 100% dynamic, NO static hardcoding!
+        pharmacy_name = ""
+        if request.tenant:
+            pharmacy_name = request.tenant.pharmacy_name or request.tenant.name or ""
+        if not pharmacy_name:
+            pharmacy_name = "Easy Pharma"
+
+        pharmacy_city = getattr(request.tenant, 'city', '') or ""
+        pharmacy_state = getattr(request.tenant, 'state', '') or ""
+        pharmacy_address = getattr(request.tenant, 'address', '') or ""
+
+        user_full_name = request.user.username.title() if hasattr(request.user, 'username') and request.user.username else "User"
+        user_initials = request.user.username[:2].upper() if hasattr(request.user, 'username') and len(request.user.username) >= 2 else "U"
+        user_role = request.user.get_user_type_display() if hasattr(request.user, 'get_user_type_display') else getattr(request.user, 'user_type', 'Admin').title()
 
         context = {
             'period': period,
             'period_label': period_label,
             'period_revenue': period_revenue,
-            'period_transactions': period_transactions,
-            'new_customers_period': new_customers_period,
-            'today_revenue': today_revenue,
+            'period_purchases': period_purchases,
+            'gross_profit': gross_profit,
+            'gross_margin': gross_margin,
             'total_customers': total_customers,
-            'low_stock_count': low_stock_count,
-            'prescriptions_count': prescriptions_count,
-            'near_expiry_batches': near_expiry_batches,
+            'customers_served': customers_served,
+            'average_bill_value': average_bill_value,
+            'items_sold': items_sold,
+            'sales_growth_str': sales_growth_str,
+            'purchase_growth_str': purchase_growth_str,
+            'customer_growth_str': customer_growth_str,
             'today': today,
-            'top_doctors': top_doctors,
-            'pharmacy_name': request.tenant.pharmacy_name if request.tenant else "Pharmacy App",
-            
-            # Chart data
+
+            # Stock breakdown
+            'total_stock_items': total_stock_items,
+            'in_stock_count': in_stock_count,
+            'in_stock_pct': in_stock_pct,
+            'low_stock_count': low_stock_count,
+            'low_stock_pct': low_stock_pct,
+            'out_of_stock_count': out_of_stock_count,
+            'out_of_stock_pct': out_of_stock_pct,
+            'inventory_total_products': all_products_count,
+            'inventory_in_stock_count': inventory_in_stock_count,
+            'inventory_low_stock_count': inventory_low_stock_count,
+            'inventory_out_of_stock_count': inventory_out_of_stock_count,
+            'near_expiry_count': near_expiry_count,
+            'near_expiry_pct': near_expiry_pct,
+            'upcoming_expiry_count': upcoming_expiry_count,
+
+            # Charts JSON
+            'trend_labels_json': json.dumps(trend_labels),
+            'trend_sales_json': json.dumps(trend_sales),
+            'trend_purchase_json': json.dumps(trend_purchase),
             'revenue_trend': json.dumps(revenue_trend),
             'labels_revenue': json.dumps(labels_revenue),
             'daily_sales': json.dumps(daily_sales),
             'daily_labels': json.dumps(daily_labels),
+            'sales_last_30_days': json.dumps(sales_last_30_days),
+            'labels_last_30_days': json.dumps(labels_last_30_days),
             'payment_labels': json.dumps(payment_labels),
             'payment_data': json.dumps(payment_data),
-            'payment_colors': json.dumps(list(payment_colors.values())[:len(payment_labels)]),
+            'payment_colors': json.dumps(payment_colors),
             'top_product_names': json.dumps(top_product_names),
             'top_product_qty': json.dumps(top_product_qty),
-            
-            # Additional metrics
             'inventory_value': inventory_value,
-            'new_customers_week': new_customers_week,
-            'total_sales_30': total_sales_30,
-            'mtd_revenue': mtd_revenue,
-            'mtd_purchases': mtd_purchases,
-            'total_products': total_products,
+            'customer_due_count': customer_due_count,
+            'customer_due_total': customer_due_total,
+            'purchase_pending_count': purchase_pending_count,
+            'supplier_due_total': supplier_due_total,
+            'refill_due_count': refill_due_count,
+            'slow_moving_counts': slow_moving_counts,
+
+            # Near Expiry Table
+            'near_expiry_batches': near_expiry_batches,
+            'near_expiry_total_val': near_expiry_total_val,
+            'upcoming_stock_value': upcoming_stock_value,
+            'expired_stock_value': expired_stock_value,
+            'exp_30_count': exp_30_count,
+            'exp_60_count': exp_60_count,
+            'exp_90_count': exp_90_count,
+            'expired_count': expired_count,
+
+            # Bottom sections
+            'top_products': top_products,
+            'ai_purchase_suggestions': ai_purchase_suggestions,
+
+            # Compliance
+            'has_h1': has_h1,
+            'has_h': has_h,
+            'has_narcotic': has_narcotic,
+
+            # Business Score
+            'business_score': business_score,
+
+            # User & Tenant
+            'pharmacy_name': pharmacy_name,
+            'pharmacy_city': pharmacy_city,
+            'pharmacy_state': pharmacy_state,
+            'pharmacy_address': pharmacy_address,
+            'user_full_name': user_full_name,
+            'user_initials': user_initials,
+            'user_role': user_role,
         }
-        cache.set(cache_key, context, 60) # Cache for 60 seconds
+        cache.set(cache_key, context, 60)
         
     return render(request, "home.html", context)
 
-
-from django.http import JsonResponse
 
 @login_required
 def dashboard_stats_api(request):

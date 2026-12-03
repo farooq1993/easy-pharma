@@ -16,12 +16,35 @@ logger = logging.getLogger('easypharma.signals')
 
 
 # ── Sale Invoice — daily sale cache invalidate ────────────────────────────────
-def _invalidate_on_sale(instance, **kwargs):
+def _invalidate_on_sale(instance, created=None, **kwargs):
     """Har sale save/delete pe daily sale cache clear karo."""
     tenant_id = instance.tenant_id
     date_str = str(instance.created_at.date()) if instance.created_at else None
+    patient_name = instance.patient_name
+    patient_phone = instance.patient_phone
+    patient_address = instance.patient_address
+    patient_created_at = instance.created_at
+    is_deleted = kwargs.get('signal') is post_delete
 
     def invalidate():
+        try:
+            from easypharma.views.sales import (
+                invalidate_pos_patient_directory_cache,
+                update_pos_patient_directory_cache,
+            )
+            if is_deleted or not created:
+                invalidate_pos_patient_directory_cache(tenant_id)
+            else:
+                update_pos_patient_directory_cache(
+                    tenant_id,
+                    patient_name,
+                    patient_phone,
+                    patient_address,
+                    patient_created_at,
+                )
+        except Exception as e:
+            logger.warning('Patient cache update failed (sale): %s', e)
+
         try:
             from easypharma.views.reports import invalidate_daily_sale_cache
             invalidate_daily_sale_cache(tenant_id, date_str=date_str)

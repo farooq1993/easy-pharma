@@ -12,17 +12,32 @@ body {
     color: #000;
 }
 
-/* ── Each copy takes exactly half of A4 ── */
+/* A4 uses two half-page copies; A5 uses one full-page copy per sheet. */
 .copy {
-    width: 210mm;
-    height: 148.5mm;
-    padding: 6mm 8mm;
+    width: {% if ps.paper_size == 'A5' %}148.5mm{% else %}210mm{% endif %};
+    height: {% if ps.paper_size == 'A5' %}210mm{% else %}148.5mm{% endif %};
+    padding: {% if ps.paper_size == 'A5' %}8mm{% else %}6mm 8mm{% endif %};
     overflow: hidden;
     position: relative;
+    display: flex;
+    flex-direction: column;
+}
+
+.copy-content {
+    display: flex;
+    min-height: 0;
+    flex: 1;
+    flex-direction: column;
+    padding-bottom: 16mm;
 }
 
 .copy + .copy {
+    {% if ps.paper_size == 'A5' %}
+    page-break-before: always;
+    break-before: page;
+    {% else %}
     border-top: 1px dashed #666;
+    {% endif %}
 }
 
 /* ── Copy label (ORIGINAL / DUPLICATE) ── */
@@ -145,8 +160,18 @@ tbody td.center { text-align: center; }
 /* ── Totals ── */
 .totals-row {
     display: flex;
-    justify-content: flex-end;
-    margin-top: 2px;
+    flex-direction: column;
+    align-items: flex-end;
+    margin-top: auto;
+}
+
+.totals-heading {
+    width: 52mm;
+    margin-bottom: 2px;
+    font-size: 8px;
+    font-weight: bold;
+    letter-spacing: 0.4px;
+    text-align: left;
 }
 
 .totals-table {
@@ -191,6 +216,7 @@ tbody td.center { text-align: center; }
 
 .signature-block {
     text-align: center;
+    margin-right: 12mm;
 }
 
 .signature-line {
@@ -204,7 +230,11 @@ tbody td.center { text-align: center; }
     .action-bar { display: none !important; }
 
     @page {
+        {% if ps.paper_size == 'A5' %}
+        size: A5 portrait;
+        {% else %}
         size: A4 portrait;
+        {% endif %}
         margin: 0;
     }
 
@@ -228,6 +258,7 @@ tbody td.center { text-align: center; }
 <div class="copy">
     <div class="copy-label">{{ copy_label }}</div>
 
+    <div class="copy-content">
     <!-- HEADER -->
     <div class="header">
         <div class="pharmacy-name">{{ invoice.tenant.pharmacy_name }}</div>
@@ -259,7 +290,7 @@ tbody td.center { text-align: center; }
             {% if invoice.patient_address %}
             <span class="label">Address :</span> {{ invoice.patient_address }}<br>
             {% endif %}
-            <span class="label">Doctor  :</span> {{ invoice.doctor_name|default:"SELF" }}
+            <span class="label">Ref. Doctor :</span> {{ doctor_display_name }}{% if doctor_qualification %}, {{ doctor_qualification }}{% endif %}
         </div>
         <div class="patient-col" style="text-align:right; font-size:9px; color:#444;">
             Payment: <strong>{{ invoice.payment_mode }}</strong>
@@ -305,6 +336,7 @@ tbody td.center { text-align: center; }
 
     <!-- TOTALS -->
     <div class="totals-row">
+        <div class="totals-heading">ORDER SUMMARY</div>
         <table class="totals-table">
             <tr>
                 <td>Sub Total</td>
@@ -325,6 +357,7 @@ tbody td.center { text-align: center; }
                 <td>₹ {{ invoice.total_amount|floatformat:2 }}</td>
             </tr>
         </table>
+    </div>
     </div>
 
     <!-- FOOTER -->

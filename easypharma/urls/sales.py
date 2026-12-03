@@ -5,7 +5,7 @@ from easypharma.views.sales import(POSView, ProductSearchAPI,
                         ProductSalesHistoryAPIView,
                         SubstituteSearchAPI,PatientWiseSales,PatientWiseSalesAPI,PrescriptionReminderView,
                         get_customer_invoices,PrescriptionReminderDeleteView, PrescriptionScanAPI,
-                        CustomerInvoicesAPIView, InvoiceItemsAPIView)
+                        CustomerInvoicesAPIView, InvoiceItemsAPIView, POSPatientSearchAPI)
 
 urlpatterns = [
     path('pos/', POSView.as_view(), name='pos'),
@@ -23,6 +23,7 @@ urlpatterns = [
     path('api/sales/customer-invoices/', CustomerInvoicesAPIView.as_view(), name='customer_invoices_api'),
     path('api/sales/invoice-items/', InvoiceItemsAPIView.as_view(), name='invoice_items_api'),
     path('api/pos/scan-prescription/', PrescriptionScanAPI.as_view(), name='scan_prescription_api'),
+    path('api/pos/patient-search/', POSPatientSearchAPI.as_view(), name='pos_patient_search_api'),
     path('api/products/search/', ProductSearchAPI.as_view(), name='product_search_api'),
     path('api/products/substitute/', SubstituteSearchAPI.as_view(), name='substitute_search_api'),
     path('sales/patient-wise/', PatientWiseSales.as_view(), name='patient_wise_sales'),
