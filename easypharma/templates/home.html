@@ -4,91 +4,42 @@
 {% block title %}Dashboard | {{ pharmacy_name }}{% endblock %}
 
 {% block topbar %}
-<!-- Dynamic Topbar for Connected Pharmacy -->
-<header class="dashboard-topbar d-flex align-items-center justify-content-between px-3 px-md-4 py-2 bg-white border-bottom">
-    <!-- Store Badge / Selector -->
-    <div class="d-flex align-items-center gap-2">
-        <div class="store-icon-box">
-            <i class="bi bi-shop fs-5"></i>
-        </div>
-        <div class="store-text-wrap dropdown">
-            <button class="btn btn-link p-0 text-decoration-none d-flex align-items-center gap-1 dropdown-toggle text-dark" type="button" data-bs-toggle="dropdown" aria-expanded="false" style="font-size: 0.95rem; font-weight: 700;">
-                <span class="store-title text-truncate" style="max-width: 260px;">{{ pharmacy_name }}</span>
-            </button>
-            <div class="store-subtext text-muted" style="font-size: 0.75rem; font-weight: 500;">
-                {% if pharmacy_city %}{{ pharmacy_city }}{% if pharmacy_state %}, {{ pharmacy_state }}{% endif %}{% elif pharmacy_address %}{{ pharmacy_address }}{% else %}Active Store{% endif %}
-            </div>
-            <ul class="dropdown-menu shadow border-0 mt-2" style="border-radius: 10px;">
-                <li><h6 class="dropdown-header">Active Pharmacy</h6></li>
-                <li><a class="dropdown-item active fw-semibold" href="#"><i class="bi bi-check2 me-2"></i>{{ pharmacy_name }}</a></li>
-                <li><hr class="dropdown-divider"></li>
-                <li><a class="dropdown-item text-primary" href="{% url 'utility_home' %}"><i class="bi bi-gear me-2"></i>Store Settings</a></li>
-            </ul>
-        </div>
+<header class="dashboard-topbar">
+    <div class="dashboard-search">
+        <i class="bi bi-search"></i>
+        <input id="dashboardSearch" type="search" placeholder="Search medicine, batch, customer, invoice..." autocomplete="off">
+        <kbd>Ctrl K</kbd>
     </div>
-
-    <!-- Global Search Input (Ctrl + K) -->
-    <div class="dash-search-container flex-grow-1 mx-3 mx-lg-5 d-none d-md-block" style="max-width: 520px;">
-        <div class="dash-search-box position-relative">
-            <i class="bi bi-search position-absolute top-50 start-0 translate-middle-y ms-3 text-muted"></i>
-            <input type="text" id="globalDashSearch" class="form-control rounded-pill ps-5 pe-5 py-2 text-dark" placeholder="Search medicine, customer, batch, invoice..." style="background-color: #f8fafc; border-color: #e2e8f0; font-size: 0.85rem;" autocomplete="off">
-            <span class="dash-search-badge position-absolute top-50 end-0 translate-middle-y me-2 px-2 py-1 rounded" style="background-color: #edeef2; font-size: 0.7rem; font-weight: 600; color: #64748b; border: 1px solid #dcdfe6;">Ctrl + K</span>
-        </div>
+    <div class="dashboard-store">
+        <i class="bi bi-shop"></i>
+        <span>{{ pharmacy_name }}</span>
+        {% if pharmacy_city %}<small>{{ pharmacy_city }}{% if pharmacy_state %}, {{ pharmacy_state }}{% endif %}</small>{% endif %}
     </div>
-
-    <!-- Right Actions: WhatsApp, Notifications, Help, User Profile -->
-    <div class="d-flex align-items-center gap-3">
-        <!-- WhatsApp Icon Button -->
-        <a href="https://web.whatsapp.com" target="_blank" class="topbar-icon-btn whatsapp-btn" title="Open WhatsApp Web">
-            <i class="bi bi-whatsapp"></i>
-        </a>
-
-        <!-- Notifications Bell -->
-        <div class="position-relative">
-            <button class="topbar-icon-btn" type="button" data-bs-toggle="dropdown" aria-expanded="false" title="Notifications">
+    <div class="dashboard-top-actions">
+        <span class="dashboard-date"><i class="bi bi-calendar3"></i>{{ today|date:"D, d M Y" }}</span>
+        <div class="dropdown">
+            <button class="dashboard-icon-button position-relative" data-bs-toggle="dropdown" aria-expanded="false" title="Expiry alerts">
                 <i class="bi bi-bell"></i>
-                <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger" style="font-size: 0.6rem; padding: 0.25em 0.4em;">
-                    {{ near_expiry_count }}
-                </span>
+                {% if near_expiry_count %}<span class="dashboard-notice-dot"></span>{% endif %}
             </button>
-            <ul class="dropdown-menu dropdown-menu-end shadow border-0 mt-2" style="width: 300px; border-radius: 12px;">
-                <li><h6 class="dropdown-header fw-bold">Notifications &amp; Alerts</h6></li>
-                <li><hr class="dropdown-divider"></li>
-                <li>
-                    <a class="dropdown-item py-2" href="{% url 'stock_report' %}?filter=near_expiry">
-                        <div class="d-flex align-items-center gap-2">
-                            <i class="bi bi-exclamation-triangle-fill text-warning fs-5"></i>
-                            <div>
-                                <div class="fw-semibold small">Near Expiry Alert</div>
-                                <div class="text-muted" style="font-size: 0.72rem;">{{ near_expiry_count }} items expiring within 90 days</div>
-                            </div>
-                        </div>
-                    </a>
-                </li>
-            </ul>
+            <div class="dropdown-menu dropdown-menu-end p-3 shadow-sm dashboard-alert-menu">
+                <strong>Expiry alerts</strong>
+                <p class="small text-muted mb-2">{{ expired_count }} expired · {{ upcoming_expiry_count }} upcoming</p>
+                <a class="btn btn-sm btn-outline-success w-100" href="{% url 'stock_report' %}?filter=near_expiry">Review stock</a>
+            </div>
         </div>
-
-        <!-- Help / Support -->
-        <a href="#" class="topbar-icon-btn d-none d-sm-flex" title="Help &amp; Shortcuts" data-bs-toggle="modal" data-bs-target="#shortcutsModal">
+        <a class="dashboard-icon-button" href="{% url 'prescription_reminders' %}" title="Help and reminders">
             <i class="bi bi-question-circle"></i>
         </a>
-
-        <!-- Profile Section -->
         <div class="dropdown">
-            <a href="#" class="d-flex align-items-center gap-2 ps-2 text-decoration-none dropdown-toggle profile-dropdown-btn" data-bs-toggle="dropdown" aria-expanded="false">
-                <div class="user-avatar-circle">
-                    {{ user_initials }}
-                </div>
-                <div class="d-none d-sm-block text-start leading-tight">
-                    <div class="fw-bold text-dark user-name-text">{{ user_full_name }}</div>
-                    <div class="text-muted user-role-text">{{ user_role }}</div>
-                </div>
-            </a>
-            <ul class="dropdown-menu dropdown-menu-end shadow border-0 mt-2 rounded-3">
-                <li><h6 class="dropdown-header">{{ user_full_name }} ({{ user_role }})</h6></li>
-                <li><a class="dropdown-item py-2" href="{% url 'utility_home' %}"><i class="bi bi-sliders me-2"></i> Settings</a></li>
-                <li><hr class="dropdown-divider"></li>
-                <li><a class="dropdown-item text-danger fw-bold py-2" href="{% url 'logout' %}"><i class="bi bi-box-arrow-right me-2"></i> Logout</a></li>
+            <button class="dashboard-profile dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">
+                <span class="dashboard-avatar">{{ user_initials }}</span>
+                <span class="dashboard-profile-copy"><strong>{{ user_full_name }}</strong><small>{{ user_role }}</small></span>
+            </button>
+            <ul class="dropdown-menu dropdown-menu-end shadow-sm">
+                <li><h6 class="dropdown-header">{{ user_full_name }} · {{ user_role }}</h6></li>
+                <li><a class="dropdown-item" href="{% url 'utility_home' %}"><i class="bi bi-gear me-2"></i>Settings</a></li>
+                <li><a class="dropdown-item text-danger" href="{% url 'logout' %}"><i class="bi bi-box-arrow-right me-2"></i>Logout</a></li>
             </ul>
         </div>
     </div>
@@ -97,1467 +48,743 @@
 
 {% block content %}
 <style>
-/* ── EASYPHARMA DASHBOARD CSS ─────────────────────────────────────── */
-:root {
-    --dash-bg: #f5f7fb;
-    --dash-card-bg: #ffffff;
-    --dash-border: #e9edf3;
-    --dash-purple: #6366f1;
-    --dash-purple-dark: #4f46e5;
-    --dash-green: #10b981;
-    --dash-green-soft: #dcfce7;
-    --dash-blue: #3b82f6;
-    --dash-blue-soft: #e0f2fe;
-    --dash-amber: #f59e0b;
-    --dash-red: #ef4444;
-}
-
-body {
-    background-color: var(--dash-bg) !important;
-}
-
-.page-content-inner {
-    padding: 1rem 1.25rem 2rem 1.25rem !important;
-    background-color: var(--dash-bg);
-}
-
-.store-icon-box {
-    width: 40px;
-    height: 40px;
-    border-radius: 10px;
-    background-color: #ede9fe;
-    color: #7c3aed;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-}
-
-.topbar-icon-btn {
-    width: 38px;
-    height: 38px;
-    border-radius: 50%;
-    border: 1px solid #e2e8f0;
-    background-color: #ffffff;
-    color: #475569;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    text-decoration: none;
-    font-size: 1.05rem;
-    transition: all 0.2s ease;
-}
-.topbar-icon-btn:hover {
-    background-color: #f1f5f9;
-    color: #1e293b;
-}
-.whatsapp-btn {
-    border-color: #bbf7d0;
-    color: #16a34a;
-    background-color: #f0fdf4;
-}
-.whatsapp-btn:hover {
-    background-color: #dcfce7;
-    color: #15803d;
-}
-
-.user-avatar-circle {
-    width: 38px;
-    height: 38px;
-    border-radius: 50%;
-    background-color: #1e1b4b;
-    color: #ffffff;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-weight: 700;
-    font-size: 0.85rem;
-    letter-spacing: 0.5px;
-}
-.user-name-text {
-    font-size: 0.82rem;
-    line-height: 1.1;
-}
-.user-role-text {
-    font-size: 0.72rem;
-    line-height: 1.1;
-}
-
-/* Cards */
-.dash-card {
-    background: #ffffff;
-    border: 1px solid var(--dash-border);
-    border-radius: 14px;
-    box-shadow: 0 1px 3px rgba(0,0,0,0.03);
-    transition: box-shadow 0.2s ease, transform 0.2s ease;
-}
-.dash-card:hover {
-    box-shadow: 0 4px 12px rgba(0,0,0,0.05);
-}
-
-.greeting-card {
-    background: #ffffff;
-    border: 1px solid var(--dash-border);
-    border-radius: 14px;
-    padding: 1.25rem 1.5rem;
-    position: relative;
-    overflow: visible;
-    z-index: 2;
-}
-.greeting-title {
-    font-size: 1.45rem;
-    font-weight: 800;
-    color: #0f172a;
-    letter-spacing: -0.02em;
-}
-.greeting-sub {
-    font-size: 0.85rem;
-    color: #64748b;
-    margin-top: 4px;
-}
-
-/* Metric Cards */
-.metric-card {
-    padding: 1rem 1.15rem;
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    height: 100%;
-}
-.metric-icon-wrap {
-    width: 50px;
-    height: 50px;
-    border-radius: 50%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 1.35rem;
-    flex-shrink: 0;
-}
-.metric-icon-green { background-color: #dcfce7; color: #16a34a; }
-.metric-icon-blue  { background-color: #e0f2fe; color: #0284c7; }
-.metric-icon-purple{ background-color: #f3e8ff; color: #9333ea; }
-.metric-icon-cyan  { background-color: #e0e7ff; color: #4f46e5; }
-.metric-icon-amber { background-color: #fef3c7; color: #d97706; }
-
-.metric-label {
-    font-size: 0.76rem;
-    font-weight: 600;
-    color: #64748b;
-    margin-bottom: 2px;
-}
-.metric-val {
-    font-size: 1.3rem;
-    font-weight: 800;
-    color: #0f172a;
-    line-height: 1.2;
-    letter-spacing: -0.01em;
-}
-.growth-badge-green {
-    background-color: #dcfce7;
-    color: #16a34a;
-    font-size: 0.72rem;
-    font-weight: 700;
-    padding: 2px 8px;
-    border-radius: 9999px;
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-}
-.metric-subtext {
-    font-size: 0.7rem;
-    color: #94a3b8;
-    margin-top: 2px;
-}
-
-.card-header-clean {
-    padding: 0.9rem 1.15rem;
-    background: transparent;
-    border-bottom: 1px solid #f1f5f9;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-}
-.card-title-clean {
-    font-size: 0.92rem;
-    font-weight: 700;
-    color: #0f172a;
-    margin: 0;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-}
-
-/* Right Column Widgets */
-.purple-widget-header {
-    background: linear-gradient(135deg, #6366f1 0%, #7c3aed 100%);
-    color: #ffffff;
-    padding: 0.75rem 1.1rem;
-    border-radius: 12px 12px 0 0;
-    font-weight: 700;
-    font-size: 0.9rem;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-}
-
-/* Shortcuts list */
-.shortcut-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 7px 12px;
-    font-size: 0.8rem;
-    font-weight: 600;
-    color: #1e293b;
-    border-radius: 6px;
-    margin-bottom: 2px;
-    text-decoration: none;
-    transition: background 0.15s ease;
-}
-.shortcut-row:hover {
-    background-color: #f8fafc;
-    color: #0f172a;
-}
-.shortcut-key {
-    background-color: #f1f5f9;
-    color: #475569;
-    border: 1px solid #e2e8f0;
-    padding: 1px 8px;
-    border-radius: 4px;
-    font-size: 0.72rem;
-    font-weight: 700;
-    min-width: 32px;
-    text-align: center;
-}
-.shortcut-row.active-shortcut {
-    background-color: #0284c7;
-    color: #ffffff !important;
-}
-.shortcut-row.active-shortcut .shortcut-key {
-    background-color: rgba(255,255,255,0.25);
-    border-color: rgba(255,255,255,0.4);
-    color: #ffffff;
-}
-
-.btn-save-billing {
-    background-color: #10b981;
-    color: #ffffff;
-    font-weight: 700;
-    font-size: 0.85rem;
-    padding: 10px 14px;
-    border-radius: 8px;
-    border: none;
-    width: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    transition: background-color 0.2s ease;
-    text-decoration: none;
-}
-.btn-save-billing:hover {
-    background-color: #059669;
-    color: #ffffff;
-}
-
-/* Compliance List */
-.compliance-item {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 7px 0;
-    border-bottom: 1px dashed #f1f5f9;
-    font-size: 0.8rem;
-    font-weight: 600;
-    color: #1e293b;
-}
-.badge-compliance-ok {
-    background-color: #ecfdf5;
-    color: #059669;
-    border: 1px solid #a7f3d0;
-    font-size: 0.7rem;
-    font-weight: 700;
-    padding: 2px 8px;
-    border-radius: 9999px;
-}
-.btn-generate-report {
-    border: 1.5px solid #10b981;
-    color: #059669;
-    background-color: transparent;
-    font-size: 0.78rem;
-    font-weight: 700;
-    border-radius: 8px;
-    padding: 6px 14px;
-    width: 100%;
-    text-align: center;
-    transition: all 0.2s ease;
-    text-decoration: none;
-    display: block;
-}
-.btn-generate-report:hover {
-    background-color: #ecfdf5;
-    color: #047857;
-}
-
-/* Near Expiry Card */
-.near-expiry-card {
-    border: 1.5px solid #fecaca;
-    background-color: #ffffff;
-    border-radius: 12px;
-}
-.near-expiry-header {
-    background-color: #fffaf0;
-    border-bottom: 1px solid #fee2e2;
-    padding: 0.8rem 1.15rem;
-    border-radius: 11px 11px 0 0;
-}
-.near-expiry-scroll.is-auto-scrolling {
-    overflow-y: auto;
-}
-#nearExpiryTable thead th {
-    position: sticky;
-    top: 0;
-    z-index: 1;
-    background-color: #f8fafc;
-}
-#nearExpiryTable .expired-stock-row > * {
-    background-color: #fff1f2;
-}
-#nearExpiryTable .expired-stock-row > :first-child {
-    border-left: 4px solid #dc2626;
-}
-.pill-filter-btn {
-    font-size: 0.72rem;
-    font-weight: 700;
-    padding: 3px 10px;
-    border-radius: 9999px;
-    border: 1px solid #e2e8f0;
-    background-color: #ffffff;
-    color: #475569;
-    cursor: pointer;
-    transition: all 0.2s ease;
-}
-.pill-filter-btn.active-30 {
-    background-color: #fee2e2;
-    border-color: #ef4444;
-    color: #b91c1c;
-}
-.pill-filter-btn.active-60 {
-    background-color: #fef3c7;
-    border-color: #f59e0b;
-    color: #b45309;
-}
-.pill-filter-btn.active-90 {
-    background-color: #e0f2fe;
-    border-color: #3b82f6;
-    color: #1d4ed8;
-}
-
-.days-badge-red {
-    background-color: #fee2e2;
-    color: #dc2626;
-    font-weight: 700;
-    padding: 3px 8px;
-    border-radius: 9999px;
-    font-size: 0.74rem;
-}
-.days-badge-amber {
-    background-color: #fef3c7;
-    color: #d97706;
-    font-weight: 700;
-    padding: 3px 8px;
-    border-radius: 9999px;
-    font-size: 0.74rem;
-}
-.days-badge-blue {
-    background-color: #e0f2fe;
-    color: #2563eb;
-    font-weight: 700;
-    padding: 3px 8px;
-    border-radius: 9999px;
-    font-size: 0.74rem;
-}
-
-.tbl-act-btn {
-    width: 28px;
-    height: 28px;
-    border-radius: 50%;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border: 1px solid #e2e8f0;
-    font-size: 0.75rem;
-    background: #ffffff;
-    color: #64748b;
-    transition: all 0.15s ease;
-}
-.tbl-act-btn:hover {
-    background-color: #eff6ff;
-    color: #2563eb;
-    border-color: #bfdbfe;
-}
-.tbl-act-btn.delete-act:hover {
-    background-color: #fef2f2;
-    color: #dc2626;
-    border-color: #fecaca;
-}
-
-.ai-suggest-item {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 9px 0;
-    border-bottom: 1px solid #f8fafc;
-}
-.ai-icon-sq {
-    width: 36px;
-    height: 36px;
-    border-radius: 8px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 1.1rem;
-    flex-shrink: 0;
-}
-.ai-box-blue { background-color: #e0f2fe; color: #0284c7; }
-.ai-box-orange { background-color: #ffedd5; color: #ea580c; }
-.ai-box-purple { background-color: #f3e8ff; color: #9333ea; }
-
-.btn-buy-pill {
-    background-color: #dcfce7;
-    color: #15803d;
-    font-size: 0.72rem;
-    font-weight: 700;
-    padding: 4px 10px;
-    border-radius: 9999px;
-    text-decoration: none;
-    border: 1px solid #bbf7d0;
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    transition: all 0.2s ease;
-}
-.btn-buy-pill:hover {
-    background-color: #bbf7d0;
-    color: #14532d;
-}
-
-.bill-scan-banner {
-    background: linear-gradient(135deg, #4f46e5 0%, #6366f1 50%, #4338ca 100%);
-    color: #ffffff;
-    border-radius: 14px;
-    padding: 1.25rem 1.4rem;
-    position: relative;
-    overflow: hidden;
-    height: 100%;
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-}
-.bill-scan-banner::after {
-    content: '';
-    position: absolute;
-    right: -20px;
-    bottom: -20px;
-    width: 140px;
-    height: 140px;
-    background: radial-gradient(circle, rgba(255,255,255,0.15) 0%, rgba(255,255,255,0) 70%);
-    border-radius: 50%;
-}
-.bill-icon-illustration {
-    border: 2px dashed rgba(255,255,255,0.6);
-    border-radius: 12px;
-    padding: 10px 14px;
-    background: rgba(255,255,255,0.1);
-    backdrop-filter: blur(4px);
-    display: inline-block;
-    text-align: center;
-    transform: rotate(6deg);
-}
-
-.gauge-wrapper {
-    position: relative;
-    width: 190px;
-    height: 105px;
-    margin: 0 auto;
-}
-.gauge-score-text {
-    position: absolute;
-    bottom: 5px;
-    left: 50%;
-    transform: translateX(-50%);
-    text-align: center;
-}
-.gauge-score-number {
-    font-size: 1.85rem;
-    font-weight: 800;
-    color: #0f172a;
-    line-height: 1;
-}
-.gauge-score-label {
-    font-size: 0.72rem;
-    font-weight: 700;
-    color: #64748b;
-    margin-top: 2px;
-}
+    .dashboard-page {
+        --dash-border: #e4eaf3;
+        --dash-muted: #748197;
+        --dash-ink: #17243b;
+        --dash-green: #08a66a;
+        color: var(--dash-ink);
+        padding: 2px 2px 18px;
+    }
+    .dashboard-topbar {
+        min-height: 58px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 18px;
+        padding: 8px 20px;
+        background: #fff;
+        border-bottom: 1px solid var(--dash-border);
+    }
+    .dashboard-search {
+        width: min(390px, 34vw);
+        height: 36px;
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        padding: 0 10px;
+        border: 1px solid #dfe6f0;
+        border-radius: 9px;
+        background: #fbfcff;
+        color: #78859b;
+    }
+    .dashboard-search input {
+        width: 100%;
+        border: 0;
+        outline: 0;
+        background: transparent;
+        color: var(--dash-ink);
+        font-size: 13px;
+    }
+    .dashboard-search kbd {
+        flex: 0 0 auto;
+        padding: 2px 6px;
+        border: 0;
+        border-radius: 5px;
+        background: #eef2f8;
+        color: #506078;
+        font-size: 11px;
+    }
+    .dashboard-store {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 180px;
+        max-width: 300px;
+        padding: 7px 12px;
+        border: 1px solid var(--dash-border);
+        border-radius: 9px;
+        color: #2b3a51;
+        font-size: 13px;
+        font-weight: 700;
+    }
+    .dashboard-store i { color: #445879; font-size: 15px; }
+    .dashboard-store span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .dashboard-store small { overflow: hidden; color: #748197; font-size: 10px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+    .dashboard-top-actions { display: flex; align-items: center; gap: 12px; }
+    .dashboard-date {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        color: #53627a;
+        font-size: 12px;
+        white-space: nowrap;
+    }
+    .dashboard-icon-button {
+        width: 34px;
+        height: 34px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        position: relative;
+        border: 1px solid transparent;
+        border-radius: 50%;
+        background: transparent;
+        color: #57677f;
+        text-decoration: none;
+    }
+    .dashboard-icon-button:hover { background: #f2f6fb; color: #1c7d5b; }
+    .dashboard-notice-dot {
+        position: absolute;
+        top: 5px;
+        right: 5px;
+        width: 8px;
+        height: 8px;
+        border: 1px solid #fff;
+        border-radius: 50%;
+        background: #ef4444;
+    }
+    .dashboard-alert-menu { width: 250px; border: 1px solid var(--dash-border); }
+    .dashboard-profile {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        text-align: left;
+    }
+    .dashboard-profile:after { margin-left: 0; }
+    .dashboard-avatar {
+        width: 32px;
+        height: 32px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 50%;
+        background: #08a66a;
+        color: #fff;
+        font-size: 12px;
+        font-weight: 700;
+    }
+    .dashboard-profile-copy { display: flex; flex-direction: column; line-height: 1.15; }
+    .dashboard-profile-copy strong { font-size: 12px; }
+    .dashboard-profile-copy small { margin-top: 3px; color: var(--dash-muted); font-size: 11px; }
+    .dashboard-heading {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+        margin: 3px 0 12px;
+    }
+    .dashboard-heading h1 { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -.35px; }
+    .dashboard-heading p { margin: 3px 0 0; color: var(--dash-muted); font-size: 13px; }
+    .dashboard-periods {
+        display: flex;
+        gap: 3px;
+        padding: 3px;
+        border: 1px solid var(--dash-border);
+        border-radius: 10px;
+        background: #fff;
+    }
+    .dashboard-periods a {
+        padding: 6px 12px;
+        border-radius: 7px;
+        color: #46536a;
+        font-size: 12px;
+        font-weight: 700;
+        text-decoration: none;
+        white-space: nowrap;
+    }
+    .dashboard-periods a.active { background: var(--dash-green); color: #fff; box-shadow: 0 2px 5px #08a66a33; }
+    .dashboard-metrics {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 9px;
+        margin-bottom: 9px;
+    }
+    .dashboard-metric, .dashboard-panel {
+        border: 1px solid var(--dash-border);
+        border-radius: 12px;
+        background: #fff;
+        box-shadow: 0 2px 6px rgba(27, 45, 75, .045);
+    }
+    .dashboard-metric {
+        min-height: 76px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 9px 11px;
+    }
+    .dashboard-metric-label { color: #64738a; font-size: 12px; }
+    .dashboard-metric-value { margin-top: 2px; font-size: 22px; line-height: 1.2; font-weight: 800; }
+    .dashboard-metric-note { margin-top: 3px; color: #0a9b60; font-size: 11px; }
+    .dashboard-metric-icon {
+        width: 44px;
+        height: 44px;
+        flex: 0 0 44px;
+        display: grid;
+        place-items: center;
+        border-radius: 50%;
+        font-size: 20px;
+    }
+    .metric-green { background: #e4fbf0; color: #087c4e; }
+    .metric-blue { background: #e6f1ff; color: #0873d1; }
+    .metric-purple { background: #f0eaff; color: #7942df; }
+    .metric-orange { background: #fff0e4; color: #de6500; }
+    .metric-indigo { background: #e8f0ff; color: #245cdb; }
+    .dashboard-main-grid {
+        display: grid;
+        grid-template-columns: minmax(245px, .92fr) minmax(340px, 1.28fr) minmax(245px, .9fr);
+        gap: 9px;
+        margin-bottom: 9px;
+    }
+    .dashboard-inventory-grid { grid-template-columns: minmax(245px, .92fr) minmax(0, 2.18fr); }
+    .dashboard-panel { min-width: 0; overflow: hidden; }
+    .dashboard-panel-header {
+        min-height: 42px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 9px 12px 7px;
+        border-bottom: 1px solid #eef2f7;
+    }
+    .dashboard-panel-title {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        margin: 0;
+        color: #25334a;
+        font-size: 13px;
+        font-weight: 800;
+    }
+    .dashboard-panel-title i { color: #09a76b; font-size: 14px; }
+    .dashboard-panel-body { padding: 9px 11px; }
+    .dashboard-action-list { display: flex; flex-direction: column; }
+    .dashboard-action {
+        min-height: 42px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 4px 1px;
+        border-bottom: 1px solid #f0f3f8;
+        color: inherit;
+        text-decoration: none;
+    }
+    .dashboard-action:last-child { border-bottom: 0; }
+    .dashboard-action:hover .dashboard-action-name { color: #07945e; }
+    .dashboard-action-icon {
+        width: 23px;
+        height: 23px;
+        flex: 0 0 23px;
+        display: grid;
+        place-items: center;
+        border-radius: 7px;
+        background: #eef5ff;
+        color: #1974d2;
+        font-size: 13px;
+    }
+    .dashboard-action-copy { min-width: 0; flex: 1; }
+    .dashboard-action-name { display: block; font-size: 12px; font-weight: 800; }
+    .dashboard-action-sub { display: block; margin-top: 2px; color: var(--dash-muted); font-size: 11px; }
+    .dashboard-count {
+        min-width: 23px;
+        padding: 2px 7px;
+        border-radius: 12px;
+        background: #ef4444;
+        color: #fff;
+        font-size: 11px;
+        font-weight: 800;
+        text-align: center;
+    }
+    .dashboard-chart-wrap { height: 158px; padding: 5px 8px 9px; }
+    .dashboard-chart-select {
+        border: 1px solid var(--dash-border);
+        border-radius: 7px;
+        padding: 4px 7px;
+        background: #fff;
+        color: #516078;
+        font-size: 11px;
+    }
+    .dashboard-payment-total { margin: -4px 0 4px; color: #25334a; font-size: 16px; font-weight: 800; text-align: center; }
+    .dashboard-payment-chart { height: 155px; }
+    .dashboard-health-stack { display: flex; flex-direction: column; gap: 9px; }
+    .dashboard-stock-value { color: #176f50; font-size: 12px; font-weight: 800; white-space: nowrap; }
+    .dashboard-health-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+    .dashboard-health-item { padding: 8px 5px; border-radius: 8px; background: #f2f7ff; text-align: center; }
+    .dashboard-health-item:nth-child(2) { background: #e7faef; }
+    .dashboard-health-item:nth-child(3) { background: #fff4e5; }
+    .dashboard-health-item:nth-child(4) { background: #fff0f0; }
+    .dashboard-health-number { display: block; color: #17609a; font-size: 18px; font-weight: 800; line-height: 1.1; }
+    .dashboard-health-item:nth-child(2) .dashboard-health-number { color: #087b4d; }
+    .dashboard-health-item:nth-child(3) .dashboard-health-number { color: #bf6500; }
+    .dashboard-health-item:nth-child(4) .dashboard-health-number { color: #d33b3b; }
+    .dashboard-health-label { display: block; margin-top: 4px; color: #586780; font-size: 10px; }
+    .dashboard-outstanding-link {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 7px 9px;
+        border-radius: 8px;
+        background: #f3f6ff;
+        color: #263a5b;
+        font-size: 11px;
+        font-weight: 700;
+        text-decoration: none;
+    }
+    .dashboard-outstanding-link + .dashboard-outstanding-link { margin-top: 5px; }
+    .dashboard-outstanding-link strong { font-size: 12px; }
+    .dashboard-expiry-panel .dashboard-panel-header { flex-wrap: wrap; }
+    .dashboard-expiry-filters { display: flex; flex-wrap: wrap; gap: 4px; }
+    .dashboard-expiry-filter {
+        padding: 3px 7px;
+        border: 1px solid #dfe6ee;
+        border-radius: 6px;
+        background: #fff;
+        color: #53627a;
+        font-size: 10px;
+        font-weight: 700;
+    }
+    .dashboard-expiry-filter.active { border-color: #0aa568; color: #078351; background: #edfbf4; }
+    .dashboard-expiry-table-wrap { height: 206px; overflow: hidden; }
+    .dashboard-expiry-table { display: block; width: 100%; margin: 0; white-space: nowrap; }
+    .dashboard-expiry-table thead, .dashboard-expiry-table tbody { display: table; width: 100%; table-layout: fixed; }
+    .dashboard-expiry-table tbody { display: block; overflow: hidden; }
+    .dashboard-expiry-table tbody tr { display: table; width: 100%; table-layout: fixed; }
+    .dashboard-expiry-table tr[hidden] { display: none !important; }
+    .dashboard-expiry-table th:nth-child(1), .dashboard-expiry-table td:nth-child(1) { width: 4%; }
+    .dashboard-expiry-table th:nth-child(2), .dashboard-expiry-table td:nth-child(2) { width: 28%; }
+    .dashboard-expiry-table th:nth-child(3), .dashboard-expiry-table td:nth-child(3) { width: 14%; }
+    .dashboard-expiry-table th:nth-child(4), .dashboard-expiry-table td:nth-child(4) { width: 13%; }
+    .dashboard-expiry-table th:nth-child(5), .dashboard-expiry-table td:nth-child(5) { width: 7%; }
+    .dashboard-expiry-table th:nth-child(6), .dashboard-expiry-table td:nth-child(6) { width: 14%; }
+    .dashboard-expiry-table th:nth-child(7), .dashboard-expiry-table td:nth-child(7) { width: 15%; }
+    .dashboard-expiry-table th:nth-child(8), .dashboard-expiry-table td:nth-child(8) { width: 5%; }
+    .dashboard-expiry-table th {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        padding: 6px 7px;
+        background: #f7f9fc;
+        color: #6a7890;
+        font-size: 10px;
+        text-transform: uppercase;
+    }
+    .dashboard-expiry-table td { padding: 7px 7px; color: #344158; font-size: 11px; vertical-align: middle; }
+    .dashboard-expiry-table tbody tr.expired-row { background: #fff1f1; }
+    .expiry-status {
+        display: inline-block;
+        padding: 3px 7px;
+        border-radius: 10px;
+        background: #fff0d6;
+        color: #a45b00;
+        font-size: 10px;
+        font-weight: 800;
+    }
+    .expiry-status.expired { background: #ffe2e2; color: #cf3030; }
+    .expiry-status.safe { background: #e3f0ff; color: #2764a1; }
+    .dashboard-delete-expired { padding: 1px 4px; border: 0; background: transparent; color: #da3e3e; }
+    .dashboard-expiry-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 7px 10px;
+        border-top: 1px solid #eef2f7;
+        font-size: 11px;
+    }
+    .dashboard-expiry-footer strong { color: #d83a3a; }
+    .dashboard-expiry-footer a { color: #078752; font-weight: 800; text-decoration: none; white-space: nowrap; }
+    .dashboard-lower-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
+    .dashboard-top-products { width: 100%; margin: 0; }
+    .dashboard-top-products th, .dashboard-top-products td { padding: 7px 8px; font-size: 12px; }
+    .dashboard-top-products th { color: #6a7890; font-size: 10px; text-transform: uppercase; }
+    .dashboard-slow-row, .dashboard-refill-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin: 5px 0;
+        padding: 8px 9px;
+        border-radius: 8px;
+        background: #fff5df;
+        color: #4a5261;
+        font-size: 11px;
+        font-weight: 700;
+    }
+    .dashboard-slow-row:nth-child(2) { background: #fff0e8; }
+    .dashboard-slow-row:nth-child(3) { background: #ffebeb; }
+    .dashboard-slow-row span, .dashboard-refill-row span { display: flex; align-items: center; gap: 7px; }
+    .dashboard-slow-row strong { white-space: nowrap; }
+    .dashboard-refill-row { background: #effbf5; }
+    .dashboard-refill-row a { padding: 5px 9px; border: 1px solid #0aaf6d; border-radius: 7px; color: #078752; text-decoration: none; white-space: nowrap; }
+    .dashboard-empty { padding: 18px 8px; color: var(--dash-muted); font-size: 11px; text-align: center; }
+    @keyframes dashboard-expiry-scroll {
+        from { transform: translateY(0); }
+        to { transform: translateY(var(--expiry-scroll-distance)); }
+    }
+    #expiryTableBody.expiry-ticker-track {
+        animation: dashboard-expiry-scroll var(--expiry-scroll-duration) linear infinite;
+        will-change: transform;
+    }
+    #expiryTableBody.expiry-ticker-track:hover { animation-play-state: paused; }
+    @media (max-width: 1150px) {
+        .dashboard-main-grid { grid-template-columns: minmax(220px, .9fr) minmax(300px, 1.2fr); }
+        .dashboard-payment-panel { grid-column: 1 / -1; }
+        .dashboard-payment-panel .dashboard-panel-body { display: grid; grid-template-columns: 1fr 180px; align-items: center; }
+        .dashboard-payment-chart { height: 125px; }
+        .dashboard-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+    @media (max-width: 760px) {
+        .dashboard-topbar { flex-wrap: wrap; gap: 8px; padding: 8px 12px; }
+        .dashboard-search { order: 3; width: 100%; }
+        .dashboard-store { min-width: 0; max-width: 45vw; }
+        .dashboard-store small, .dashboard-profile-copy, .dashboard-date { display: none; }
+        .dashboard-top-actions { gap: 5px; }
+        .dashboard-heading { align-items: flex-start; flex-direction: column; }
+        .dashboard-periods { width: 100%; justify-content: space-between; }
+        .dashboard-periods a { padding: 6px 9px; }
+        .dashboard-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .dashboard-main-grid, .dashboard-lower-grid, .dashboard-inventory-grid { grid-template-columns: 1fr; }
+        .dashboard-payment-panel { grid-column: auto; }
+        .dashboard-payment-panel .dashboard-panel-body { display: block; }
+        .dashboard-expiry-panel .dashboard-panel-header { align-items: flex-start; }
+        .dashboard-expiry-filters { justify-content: flex-start; }
+    }
 </style>
 
-<div class="container-fluid px-0">
-    <div class="row g-3">
-        <!-- ═══════════════════════════════════════════════════════════════════ -->
-        <!-- LEFT MAIN COLUMN (~78% on large screens)                          -->
-        <!-- ═══════════════════════════════════════════════════════════════════ -->
-        <div class="col-xl-9 col-lg-8">
-            <!-- 1. GREETING BANNER -->
-            <div class="greeting-card mb-3">
-                <div class="row align-items-center">
-                    <div class="col-md-9 col-xl-7 col-12">
-                        <h2 class="greeting-title mb-1" id="dashGreeting">Good Evening, {{ user_role }} 👋</h2>
-                        <p class="greeting-sub mb-0">Here's your pharmacy performance at a glance for <strong>{{ pharmacy_name }}</strong>.</p>
-                    </div>
-                    <!-- Pharmacy Storefront Graphic Illustration -->
-                    <div class="col-xl-2 d-none d-xl-flex justify-content-center">
-                        <div class="pharmacy-graphic-wrap" style="width: 140px; height: 65px; position: relative;">
-                            <svg viewBox="0 0 160 70" width="100%" height="100%" fill="none" xmlns="http://www.w3.org/2000/svg">
-                                <rect x="25" y="15" width="110" height="50" rx="4" fill="#E2FBE8" stroke="#10B981" stroke-width="2"/>
-                                <rect x="35" y="22" width="90" height="15" rx="3" fill="#10B981"/>
-                                <text x="80" y="33" fill="#FFFFFF" font-size="8.5" font-family="'Plus Jakarta Sans', sans-serif" font-weight="bold" text-anchor="middle">{{ pharmacy_name|truncatechars:18|upper }}</text>
-                                <rect x="40" y="42" width="22" height="23" fill="#A7F3D0" rx="2"/>
-                                <rect x="68" y="42" width="24" height="23" fill="#D1FAE5" rx="2"/>
-                                <rect x="98" y="42" width="22" height="23" fill="#A7F3D0" rx="2"/>
-                                <circle cx="80" cy="10" r="9" fill="#10B981"/>
-                                <path d="M80 5V15M75 10H85" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round"/>
-                                <circle cx="20" cy="55" r="7" fill="#34D399"/>
-                                <rect x="18" y="55" width="4" height="10" fill="#059669"/>
-                                <circle cx="140" cy="55" r="7" fill="#34D399"/>
-                                <rect x="138" y="55" width="4" height="10" fill="#059669"/>
-                            </svg>
-                        </div>
-                    </div>
-                    <!-- Period Filter Dropdown Pill -->
-                    <div class="col-md-3 col-12 text-md-end mt-2 mt-md-0">
-                        <div class="dropdown d-inline-block">
-                            <button class="btn btn-sm bg-white border rounded-pill px-3 py-1.5 shadow-sm dropdown-toggle fw-semibold text-dark d-inline-flex align-items-center justify-content-between gap-2" type="button" data-bs-toggle="dropdown" aria-expanded="false" style="font-size: 0.8rem; border-color: #cbd5e1 !important; min-width: 165px; white-space: nowrap;">
-                                <span><i class="bi bi-calendar3 me-1.5 text-muted"></i>{{ period_label }}</span>
-                            </button>
-                            <ul class="dropdown-menu dropdown-menu-end shadow border-0 mt-1 rounded-3" style="font-size: 0.82rem; min-width: 190px;">
-                                <li><a class="dropdown-item {% if period == 'today' %}active{% endif %}" href="?period=today">Today</a></li>
-                                <li><a class="dropdown-item {% if period == 'yesterday' %}active{% endif %}" href="?period=yesterday">Yesterday</a></li>
-                                <li><a class="dropdown-item {% if period == '7days' %}active{% endif %}" href="?period=7days">Last 7 Days</a></li>
-                                <li><a class="dropdown-item {% if period == '30days' %}active{% endif %}" href="?period=30days">Last 30 Days</a></li>
-                                <li><a class="dropdown-item {% if period == 'month' %}active{% endif %}" href="?period=month">This Month</a></li>
-                                <li><a class="dropdown-item {% if period == 'year' %}active{% endif %}" href="?period=year">This Year</a></li>
-                                <li><hr class="dropdown-divider"></li>
-                                <li><a class="dropdown-item {% if period == 'all' %}active{% endif %}" href="?period=all">All Time</a></li>
-                            </ul>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- 2. TOP 4 DYNAMIC METRIC CARDS ROW -->
-            <div class="row g-3 mb-3">
-                <!-- Total Sales -->
-                <div class="col-sm-6 col-md-3">
-                    <div class="dash-card metric-card">
-                        <div class="metric-icon-wrap metric-icon-green">
-                            <i class="bi bi-currency-rupee"></i>
-                        </div>
-                        <div class="flex-grow-1 overflow-hidden">
-                            <div class="metric-label">Total Sales</div>
-                            <div class="d-flex align-items-center gap-1.5">
-                                <span class="metric-val">₹{{ period_revenue|floatformat:2 }}</span>
-                            </div>
-                            <div class="metric-subtext">{{ period_label }} revenue</div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Sales Growth -->
-                <div class="col-sm-6 col-md-3">
-                    <div class="dash-card metric-card">
-                        <div class="metric-icon-wrap metric-icon-purple">
-                            <i class="bi bi-graph-up-arrow"></i>
-                        </div>
-                        <div class="flex-grow-1 overflow-hidden">
-                            <div class="metric-label">Sales Growth</div>
-                            <div class="metric-val">{{ sales_growth_str }}</div>
-                            <div class="metric-subtext">
-                                {% if period == 'all' %}All-time period{% else %}Compared with previous period{% endif %}
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Low Stock Batches -->
-                <div class="col-sm-6 col-md-3">
-                    <div class="dash-card metric-card">
-                        <div class="metric-icon-wrap metric-icon-amber">
-                            <i class="bi bi-exclamation-triangle-fill"></i>
-                        </div>
-                        <div class="flex-grow-1 overflow-hidden">
-                            <div class="metric-label">Low Stock Batches</div>
-                            <div class="d-flex align-items-center gap-1.5">
-                                <span class="metric-val">{{ low_stock_count }}</span>
-                                <span class="days-badge-amber">Low</span>
-                            </div>
-                            <div class="metric-subtext">Batches with 10 or fewer units</div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Customers -->
-                <div class="col-sm-6 col-md-3">
-                    <div class="dash-card metric-card">
-                        <div class="metric-icon-wrap metric-icon-cyan">
-                            <i class="bi bi-people-fill"></i>
-                        </div>
-                        <div class="flex-grow-1 overflow-hidden">
-                            <div class="metric-label">Customers</div>
-                            <div class="d-flex align-items-center gap-1.5">
-                                <span class="metric-val">{{ total_customers }}</span>
-                                <span class="growth-badge-green"><i class="bi bi-person-plus-fill" style="font-size: 0.65rem;"></i> {{ customer_growth_str }}</span>
-                            </div>
-                            <div class="metric-subtext">Total active buyers</div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- 3. DYNAMIC NEAR EXPIRY ITEMS (NEXT 90 DAYS) TABLE -->
-            <div class="near-expiry-card mb-3">
-                <div class="near-expiry-header d-flex align-items-center justify-content-between flex-wrap gap-2">
-                    <div class="d-flex align-items-center flex-wrap gap-2">
-                        <span class="fw-bold text-dark d-flex align-items-center gap-1.5" style="font-size: 0.92rem;">
-                            <i class="bi bi-exclamation-triangle text-danger fs-6"></i> Near Expiry Items (Next 90 Days)
-                        </span>
-                        <span class="badge bg-danger rounded-pill px-2.5 py-1" style="font-size: 0.72rem;">{{ near_expiry_count }} Items</span>
-                        <span class="text-muted d-none d-sm-inline">|</span>
-                        <span class="fw-bold text-dark small d-flex align-items-center gap-1">
-                            <i class="bi bi-cash-stack text-secondary"></i> Total Value: <span class="text-danger">₹{{ near_expiry_total_val|floatformat:2 }}</span>
-                        </span>
-                    </div>
-
-                    <div class="d-flex align-items-center gap-2">
-                        <!-- Filters -->
-                        <div class="d-flex align-items-center gap-1">
-                            <button class="pill-filter-btn active-30" onclick="filterNearExpiry('all')">All ({{ near_expiry_batches|length }})</button>
-                            <button class="pill-filter-btn" onclick="filterNearExpiry('<=30')">&le; 30 Days ({{ exp_30_count }})</button>
-                            <button class="pill-filter-btn" onclick="filterNearExpiry('31-60')">31 – 60 Days ({{ exp_60_count }})</button>
-                            <button class="pill-filter-btn" onclick="filterNearExpiry('61-90')">61 – 90 Days ({{ exp_90_count }})</button>
-                        </div>
-                        <a href="{% url 'stock_report' %}?filter=near_expiry" class="text-primary text-decoration-none fw-bold ms-2" style="font-size: 0.8rem;">
-                            View All <i class="bi bi-arrow-right"></i>
-                        </a>
-                    </div>
-                </div>
-
-                <!-- Table -->
-                <div class="table-responsive near-expiry-scroll" id="nearExpiryScroll">
-                    <table class="table table-hover align-middle mb-0" id="nearExpiryTable" style="font-size: 0.82rem;">
-                        <thead class="bg-light text-muted fw-bold">
-                            <tr>
-                                <th class="ps-3 py-2.5">Product Name</th>
-                                <th class="py-2.5">Batch No.</th>
-                                <th class="py-2.5">Expiry Date</th>
-                                <th class="py-2.5 text-center">Days Left</th>
-                                <th class="py-2.5 text-center">Stock</th>
-                                <th class="py-2.5 text-end">MRP (₹)</th>
-                                <th class="py-2.5 text-end">Value (₹)</th>
-                                <th class="py-2.5 text-center pe-3">Action</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {% for item in near_expiry_batches %}
-                            <tr class="expiry-data-row{% if item.is_expired %} expired-stock-row{% endif %}" data-cat="{{ item.category }}" id="exp-row-{{ item.id }}">
-                                <td class="ps-3 fw-bold text-dark">{{ item.product_name }}</td>
-                                <td class="text-muted fw-semibold">{{ item.batch_number }}</td>
-                                <td class="fw-semibold text-dark">{{ item.expiry_date }}</td>
-                                <td class="text-center">
-                                    {% if item.is_expired %}
-                                        <span class="days-badge-red">Expired</span>
-                                    {% elif item.days_left <= 30 %}
-                                        <span class="days-badge-red">{{ item.days_left }} Days</span>
-                                    {% elif item.days_left <= 60 %}
-                                        <span class="days-badge-amber">{{ item.days_left }} Days</span>
-                                    {% else %}
-                                        <span class="days-badge-blue">{{ item.days_left }} Days</span>
-                                    {% endif %}
-                                </td>
-                                <td class="text-center fw-bold text-dark">{{ item.stock }}</td>
-                                <td class="text-end fw-semibold text-dark">{{ item.mrp|floatformat:2 }}</td>
-                                <td class="text-end fw-bold text-dark">{{ item.total_value|floatformat:2 }}</td>
-                                <td class="text-center pe-3">
-                                    <div class="d-inline-flex gap-1.5">
-                                        <a href="{% url 'stock_report' %}?search={{ item.batch_number }}" class="tbl-act-btn" title="View details">
-                                            <i class="bi bi-eye"></i>
-                                        </a>
-                                        <button type="button" class="tbl-act-btn delete-act" onclick="removeExpiredBatch('{{ item.id }}')" title="Remove/write-off batch">
-                                            <i class="bi bi-trash"></i>
-                                        </button>
-                                    </div>
-                                </td>
-                            </tr>
-                            {% empty %}
-                            <tr>
-                                <td colspan="8" class="text-center py-4 text-muted">
-                                    <i class="bi bi-shield-check text-success fs-5 d-block mb-1"></i>
-                                    No medicines expiring within the next 90 days. Stock is in healthy condition!
-                                </td>
-                            </tr>
-                            {% endfor %}
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-
-            <!-- 4. MIDDLE ROW: Sales Trend, Stock Status, Compliance & Registers -->
-            <div class="row g-3 mb-3">
-                <!-- Sales Trend (Line Area Chart) -->
-                <div class="col-lg-5 col-md-12">
-                    <div class="dash-card h-100 p-3">
-                        <div class="d-flex align-items-center justify-content-between mb-2">
-                            <h6 class="card-title-clean"><i class="bi bi-graph-up text-primary"></i>Sales Trend</h6>
-                            <div class="d-flex align-items-center gap-2" style="font-size: 0.72rem; font-weight: 600;">
-                                <span><span class="d-inline-block rounded-circle me-1" style="width: 8px; height: 8px; background-color: #2563eb;"></span>Sales</span>
-                                <span><span class="d-inline-block rounded-circle me-1" style="width: 8px; height: 8px; background-color: #10b981;"></span>Purchase</span>
-                            </div>
-                        </div>
-                        <div style="height: 195px; width: 100%;">
-                            <canvas id="salesTrendChart"></canvas>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Stock Status (Donut Chart + Breakdown) -->
-                <div class="col-lg-4 col-md-6">
-                    <div class="dash-card h-100 p-3">
-                        <div class="mb-2">
-                            <h6 class="card-title-clean"><i class="bi bi-pie-chart-fill text-primary"></i>Stock Status</h6>
-                        </div>
-                        <div class="row align-items-center h-100" style="min-height: 195px;">
-                            <div class="col-6 position-relative d-flex justify-content-center">
-                                <div style="width: 140px; height: 140px; position: relative;">
-                                    <canvas id="stockStatusDonut"></canvas>
-                                    <div class="position-absolute top-50 start-50 translate-middle text-center" style="pointer-events: none;">
-                                        <div class="fw-bold text-dark lh-1" style="font-size: 1.15rem;">{{ total_stock_items }}</div>
-                                        <div class="text-muted" style="font-size: 0.65rem; font-weight: 600;">Total Items</div>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="col-6 ps-0">
-                                <ul class="list-unstyled mb-0" style="font-size: 0.74rem;">
-                                    <li class="mb-2 d-flex align-items-center gap-1.5">
-                                        <span class="d-inline-block rounded-circle" style="width: 8px; height: 8px; background-color: #10b981;"></span>
-                                        <span class="text-muted">In Stock</span>
-                                        <span class="fw-bold ms-auto text-dark">{{ in_stock_count }} ({{ in_stock_pct }}%)</span>
-                                    </li>
-                                    <li class="mb-2 d-flex align-items-center gap-1.5">
-                                        <span class="d-inline-block rounded-circle" style="width: 8px; height: 8px; background-color: #f59e0b;"></span>
-                                        <span class="text-muted">Low Stock</span>
-                                        <span class="fw-bold ms-auto text-dark">{{ low_stock_count }} ({{ low_stock_pct }}%)</span>
-                                    </li>
-                                    <li class="mb-2 d-flex align-items-center gap-1.5">
-                                        <span class="d-inline-block rounded-circle" style="width: 8px; height: 8px; background-color: #ef4444;"></span>
-                                        <span class="text-muted">Out of Stock</span>
-                                        <span class="fw-bold ms-auto text-dark">{{ out_of_stock_count }} ({{ out_of_stock_pct }}%)</span>
-                                    </li>
-                                    <li class="d-flex align-items-center gap-1.5">
-                                        <span class="d-inline-block rounded-circle" style="width: 8px; height: 8px; background-color: #3b82f6;"></span>
-                                        <span class="text-muted">Near Expiry</span>
-                                        <span class="fw-bold ms-auto text-dark">{{ near_expiry_count }} ({{ near_expiry_pct }}%)</span>
-                                    </li>
-                                </ul>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Compliance & Registers -->
-                <div class="col-lg-3 col-md-6">
-                    <div class="dash-card h-100 p-3 d-flex flex-column justify-content-between">
-                        <div>
-                            <div class="mb-2">
-                                <h6 class="card-title-clean"><i class="bi bi-file-earmark-medical-fill text-success"></i>Compliance &amp; Registers</h6>
-                            </div>
-                            <div class="compliance-list mb-3">
-                                <div class="compliance-item">
-                                    <span class="d-flex align-items-center gap-1.5"><i class="bi bi-check-circle-fill text-success" style="font-size: 0.85rem;"></i>Schedule H Register</span>
-                                    {% if has_h %}
-                                    <span class="badge-compliance-ok"><i class="bi bi-check me-0.5"></i>Updated</span>
-                                    {% else %}
-                                    <span class="badge-compliance-ok"><i class="bi bi-check me-0.5"></i>Ready</span>
-                                    {% endif %}
-                                </div>
-                                <div class="compliance-item">
-                                    <span class="d-flex align-items-center gap-1.5"><i class="bi bi-check-circle-fill text-success" style="font-size: 0.85rem;"></i>Schedule H1 Register</span>
-                                    {% if has_h1 %}
-                                    <span class="badge-compliance-ok"><i class="bi bi-check me-0.5"></i>Updated</span>
-                                    {% else %}
-                                    <span class="badge-compliance-ok"><i class="bi bi-check me-0.5"></i>Ready</span>
-                                    {% endif %}
-                                </div>
-                                <div class="compliance-item">
-                                    <span class="d-flex align-items-center gap-1.5"><i class="bi bi-check-circle-fill text-success" style="font-size: 0.85rem;"></i>Narcotic (NDPS) Register</span>
-                                    {% if has_narcotic %}
-                                    <span class="badge-compliance-ok"><i class="bi bi-check me-0.5"></i>Updated</span>
-                                    {% else %}
-                                    <span class="badge-compliance-ok"><i class="bi bi-check me-0.5"></i>Ready</span>
-                                    {% endif %}
-                                </div>
-                                <div class="compliance-item">
-                                    <span class="d-flex align-items-center gap-1.5"><i class="bi bi-check-circle-fill text-success" style="font-size: 0.85rem;"></i>CDSCO / Drug Inspector Reports</span>
-                                    <span class="badge-compliance-ok"><i class="bi bi-check me-0.5"></i>Ready</span>
-                                </div>
-                            </div>
-                        </div>
-                        <a href="{% url 'schedule_h_report' %}" class="btn-generate-report">
-                            Generate Report <i class="bi bi-arrow-right ms-1"></i>
-                        </a>
-                    </div>
-                </div>
-            </div>
-
-            <!-- 5. BOTTOM ROW: Top Selling Products, AI Purchase Suggestion, AI Bill Scan -->
-            <div class="row g-3">
-                <!-- Top Selling Products -->
-                <div class="col-lg-4 col-md-6">
-                    <div class="dash-card h-100 p-3">
-                        <div class="d-flex align-items-center justify-content-between mb-2">
-                            <h6 class="card-title-clean"><i class="bi bi-trophy-fill text-warning"></i>Top Selling Products</h6>
-                            <a href="{% url 'daily_sale_report' %}" class="text-primary text-decoration-none fw-bold" style="font-size: 0.75rem;">View All <i class="bi bi-arrow-right"></i></a>
-                        </div>
-                        <div class="table-responsive">
-                            <table class="table table-borderless table-sm align-middle mb-0" style="font-size: 0.78rem;">
-                                <thead class="text-muted border-bottom" style="font-size: 0.72rem;">
-                                    <tr>
-                                        <th class="ps-1">Product</th>
-                                        <th class="text-center">Qty</th>
-                                        <th class="text-end pe-1">Sales (₹)</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {% for tp in top_products %}
-                                    <tr class="border-bottom">
-                                        <td class="ps-1 py-2 d-flex align-items-center gap-1.5 text-truncate" style="max-width: 140px;">
-                                            <i class="bi bi-capsule-pill text-danger"></i>
-                                            <span class="fw-semibold text-dark text-truncate" title="{{ tp.product_name }}">{{ tp.product_name }}</span>
-                                        </td>
-                                        <td class="text-center py-2 fw-bold text-dark">{{ tp.total_qty }}</td>
-                                        <td class="text-end pe-1 py-2 fw-bold text-dark">{{ tp.total_revenue|floatformat:2 }}</td>
-                                    </tr>
-                                    {% empty %}
-                                    <tr>
-                                        <td colspan="3" class="text-center py-4 text-muted small">
-                                            No sales recorded yet for this period.
-                                        </td>
-                                    </tr>
-                                    {% endfor %}
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- AI Purchase Suggestion (Low Stock Items) -->
-                <div class="col-lg-4 col-md-6">
-                    <div class="dash-card h-100 p-3">
-                        <div class="d-flex align-items-center justify-content-between mb-1">
-                            <h6 class="card-title-clean">
-                                <i class="bi bi-stars text-primary"></i>AI Purchase Suggestion
-                                <span class="badge bg-purple-subtle text-purple rounded-pill" style="background-color: #ede9fe; color: #7c3aed; font-size: 0.65rem;">AI</span>
-                            </h6>
-                            <a href="{% url 'smart_purchase_suggest_page' %}" class="text-primary text-decoration-none fw-bold" style="font-size: 0.75rem;">View All <i class="bi bi-arrow-right"></i></a>
-                        </div>
-                        <div class="text-muted mb-2" style="font-size: 0.72rem;">Low stock and supplier with best estimated profit</div>
-
-                        <div class="ai-suggestions-list">
-                            {% for ai in ai_purchase_suggestions %}
-                            <div class="ai-suggest-item">
-                                <div class="d-flex align-items-center gap-2">
-                                    <div class="ai-icon-sq {{ ai.bg_class }}">
-                                        <i class="bi {{ ai.icon }}"></i>
-                                    </div>
-                                    <div>
-                                        <div class="fw-bold text-dark" style="font-size: 0.78rem;">{{ ai.name }}</div>
-                                        <div class="text-muted" style="font-size: 0.7rem;">Stock: <span class="fw-semibold text-danger">{{ ai.stock }}</span></div>
-                                        <div class="text-muted" style="font-size: 0.7rem;">Supplier: <span class="fw-semibold text-dark">{{ ai.supplier_name }}</span></div>
-                                        {% if ai.unit_profit is not None %}
-                                        <div class="text-success fw-semibold" style="font-size: 0.68rem;">Est. profit: ₹{{ ai.unit_profit|floatformat:2 }}/unit</div>
-                                        {% endif %}
-                                    </div>
-                                </div>
-                                <a href="{% url 'purchase_entry' %}" class="btn-buy-pill">
-                                    <i class="bi bi-arrow-right-short fs-6 lh-1"></i> Buy: {{ ai.buy_qty }}
-                                </a>
-                            </div>
-                            {% empty %}
-                            <div class="text-center py-4 text-muted small">
-                                <i class="bi bi-shield-check text-success fs-5 d-block mb-1"></i>
-                                All stock levels are currently healthy. No purchase orders needed.
-                            </div>
-                            {% endfor %}
-                        </div>
-                    </div>
-                </div>
-
-                <!-- AI Bill Scan – Save Time! -->
-                <div class="col-lg-4 col-md-12">
-                    <div class="bill-scan-banner">
-                        <div class="d-flex justify-content-between align-items-start">
-                            <div>
-                                <h5 class="fw-bold mb-1 text-white" style="font-size: 1.05rem;">AI Bill Scan – Save Time!</h5>
-                                <p class="text-white-50 mb-3" style="font-size: 0.75rem; line-height: 1.35; max-width: 200px;">
-                                    Wholesaler bill ka photo lo aur Batch, Expiry, Rate, GST auto entry karein.
-                                </p>
-                            </div>
-                            <!-- Bill icon illustration -->
-                            <div class="bill-icon-illustration">
-                                <div class="text-white fw-bold mb-1" style="font-size: 0.75rem; letter-spacing: 1px;">BILL</div>
-                                <div style="width: 28px; height: 3px; background: rgba(255,255,255,0.7); margin: 3px auto; border-radius: 2px;"></div>
-                                <div style="width: 20px; height: 3px; background: rgba(255,255,255,0.5); margin: 3px auto; border-radius: 2px;"></div>
-                                <div style="width: 24px; height: 3px; background: rgba(255,255,255,0.7); margin: 3px auto; border-radius: 2px;"></div>
-                            </div>
-                        </div>
-
-                        <div>
-                            <a href="{% url 'purchase_import_ocr' %}" class="btn btn-sm btn-light fw-bold px-3 py-1.5 shadow-sm text-primary d-inline-flex align-items-center gap-1.5 rounded-3" style="color: #4f46e5 !important; font-size: 0.82rem;">
-                                Try Now <i class="bi bi-arrow-right"></i>
-                            </a>
-                        </div>
-                    </div>
-                </div>
-            </div>
+<main class="dashboard-page">
+    <div class="dashboard-heading">
+        <div>
+            <h1 id="dashboardGreeting">Good morning, Pharmacist 👋</h1>
+            <p>Here's what's happening with your pharmacy today.</p>
         </div>
-
-        <!-- ═══════════════════════════════════════════════════════════════════ -->
-        <!-- RIGHT SIDEBAR COLUMN (~22% on large screens)                       -->
-        <!-- ═══════════════════════════════════════════════════════════════════ -->
-        <div class="col-xl-3 col-lg-4">
-            <!-- 1. BUSINESS HEALTH CARD -->
-            <div class="dash-card mb-3 overflow-hidden">
-                <div class="purple-widget-header">
-                    <i class="bi bi-award-fill fs-6"></i>
-                    <span>Business Health</span>
-                </div>
-                <div class="p-3">
-                    <!-- Speedometer / Semi-circular Gauge -->
-                    <div class="gauge-wrapper mb-2">
-                        <canvas id="businessHealthGauge"></canvas>
-                        <div class="gauge-score-text">
-                            <div class="gauge-score-number">{{ business_score }}%</div>
-                            <div class="gauge-score-label">Business Score</div>
-                        </div>
-                    </div>
-
-                    <!-- Dynamic Health Checkpoints -->
-                    <ul class="list-unstyled mb-0 mt-3" style="font-size: 0.8rem; font-weight: 600;">
-                        <li class="d-flex align-items-center gap-2 mb-2">
-                            <i class="bi bi-check-circle-fill text-success fs-6"></i>
-                            <span class="text-dark">Sales: <span class="text-success">({{ sales_growth_str }})</span></span>
-                        </li>
-                        <li class="d-flex align-items-center gap-2 mb-2">
-                            <i class="bi bi-check-circle-fill text-success fs-6"></i>
-                            <span class="text-dark">Stock: <span class="text-primary">{{ in_stock_pct }}% In Stock</span></span>
-                        </li>
-                        <li class="d-flex align-items-center gap-2 mb-2">
-                            <i class="bi bi-check-circle-fill {% if near_expiry_count <= 20 %}text-success{% else %}text-warning{% endif %} fs-6"></i>
-                            <span class="text-dark">Expiry risk: <span class="text-muted">({{ near_expiry_count }} batches)</span></span>
-                        </li>
-                        <li class="d-flex align-items-center gap-2">
-                            <i class="bi bi-check-circle-fill text-success fs-6"></i>
-                            <span class="text-dark">Compliance is up to date</span>
-                        </li>
-                    </ul>
-                </div>
-            </div>
-
-            <!-- 2. KEYBOARD SHORTCUTS (F-KEYS) CARD -->
-            <div class="dash-card overflow-hidden">
-                <div class="purple-widget-header">
-                    <i class="bi bi-keyboard-fill fs-6"></i>
-                    <span>Keyboard Shortcuts (F-Keys)</span>
-                </div>
-                <div class="p-2.5">
-                    <a href="{% url 'pos' %}" class="shortcut-row" title="Open POS Billing (F1)">
-                        <span>New Sale (POS)</span>
-                        <span class="shortcut-key">F1</span>
-                    </a>
-                    <a href="{% url 'purchase_entry' %}" class="shortcut-row" title="New Purchase Entry (F2)">
-                        <span>New Purchase Entry</span>
-                        <span class="shortcut-key">F2</span>
-                    </a>
-                    <a href="{% url 'pos_returns' %}" class="shortcut-row" title="Sales Returns (F3)">
-                        <span>Sales Returns</span>
-                        <span class="shortcut-key">F3</span>
-                    </a>
-                    <a href="{% url 'patient_wise_sales' %}" class="shortcut-row" title="Patient Wise Sales (F4)">
-                        <span>Patient Wise Sales</span>
-                        <span class="shortcut-key">F4</span>
-                    </a>
-                    <div class="shortcut-row" style="cursor: pointer;" onclick="document.getElementById('globalDashSearch').focus();" title="Focus Product Search (F5)">
-                        <span>Focus POS Product Search</span>
-                        <span class="shortcut-key">F5</span>
-                    </div>
-                    <a href="{% url 'product_history' %}" class="shortcut-row" title="Product History (F6)">
-                        <span>Product History</span>
-                        <span class="shortcut-key">F6</span>
-                    </a>
-                    <a href="{% url 'daily_sale_report' %}" class="shortcut-row" title="Daily Sale Report (F7)">
-                        <span>Daily Sale Report</span>
-                        <span class="shortcut-key">F7</span>
-                    </a>
-                    <!-- Counter Sale Mode -->
-                    <div class="shortcut-row active-shortcut" id="counterSaleShortcut" style="cursor: pointer;" onclick="toggleCounterSaleMode()" title="Toggle Counter Sale Mode (F8)">
-                        <span>Counter Sale Mode</span>
-                        <span class="shortcut-key">F8</span>
-                    </div>
-                    <div class="shortcut-row" style="cursor: pointer;" onclick="document.getElementById('globalDashSearch').focus();" title="Focus Search Box (F9)">
-                        <span>Focus Search Box (Global)</span>
-                        <span class="shortcut-key">F9</span>
-                    </div>
-                    <div class="shortcut-row" style="cursor: pointer;" onclick="document.getElementById('globalDashSearch').focus();" title="Focus Customer/Supplier (F10)">
-                        <span>Focus Customer/Supplier (Header)</span>
-                        <span class="shortcut-key">F10</span>
-                    </div>
-
-                    <!-- Save & Complete Billing Button (F12) -->
-                    <div class="mt-2.5 pt-1">
-                        <a href="{% url 'pos' %}" class="btn-save-billing" id="saveBillingBtn" title="Save &amp; Complete Billing (F12)">
-                            <span>Save &amp; Complete Billing</span>
-                            <span class="badge bg-white text-success fw-bold" style="font-size: 0.72rem; padding: 3px 8px;">F12</span>
-                        </a>
-                    </div>
-                </div>
-            </div>
-        </div>
+        <nav class="dashboard-periods" aria-label="Dashboard date range">
+            <a href="?period=today" class="{% if period == 'today' %}active{% endif %}">Today</a>
+            <a href="?period=7days" class="{% if period == '7days' %}active{% endif %}">7 Days</a>
+            <a href="?period=30days" class="{% if period == '30days' %}active{% endif %}">30 Days</a>
+            <a href="?period=month" class="{% if period == 'month' %}active{% endif %}">This Month</a>
+        </nav>
     </div>
-</div>
 
-<!-- Shortcuts Help Modal -->
-<div class="modal fade" id="shortcutsModal" tabindex="-1" aria-labelledby="shortcutsModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered">
-        <div class="modal-content rounded-4 border-0 shadow">
-            <div class="modal-header border-0 pb-0">
-                <h5 class="modal-title fw-bold" id="shortcutsModalLabel"><i class="bi bi-keyboard text-primary me-2"></i>Keyboard Shortcuts Guide</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+    <section class="dashboard-metrics" aria-label="Sales summary">
+        <article class="dashboard-metric metric-green">
+            <div><div class="dashboard-metric-label">{{ period_label }}'s Sales</div><div class="dashboard-metric-value" id="dashRevenue">₹{{ period_revenue|floatformat:0 }}</div><div class="dashboard-metric-note"><i class="bi bi-arrow-up-right"></i> {{ sales_growth_str }} vs previous</div></div>
+            <span class="dashboard-metric-icon"><i class="bi bi-currency-rupee"></i></span>
+        </article>
+        <article class="dashboard-metric metric-blue">
+            <div><div class="dashboard-metric-label">Total Bills</div><div class="dashboard-metric-value" id="dashTransactions">{{ period_transactions }}</div><div class="dashboard-metric-note"><i class="bi bi-receipt"></i> Completed sales</div></div>
+            <span class="dashboard-metric-icon"><i class="bi bi-receipt-cutoff"></i></span>
+        </article>
+        <article class="dashboard-metric metric-purple">
+            <div><div class="dashboard-metric-label">Customers Served</div><div class="dashboard-metric-value">{{ customers_served }}</div><div class="dashboard-metric-note"><i class="bi bi-people"></i> {{ period_label }}</div></div>
+            <span class="dashboard-metric-icon"><i class="bi bi-people-fill"></i></span>
+        </article>
+        <article class="dashboard-metric metric-orange">
+            <div><div class="dashboard-metric-label">Average Bill Value</div><div class="dashboard-metric-value">₹{{ average_bill_value|floatformat:0 }}</div><div class="dashboard-metric-note">Sales ÷ total bills</div></div>
+            <span class="dashboard-metric-icon"><i class="bi bi-basket2"></i></span>
+        </article>
+        <article class="dashboard-metric metric-indigo">
+            <div><div class="dashboard-metric-label">Items Sold</div><div class="dashboard-metric-value">{{ items_sold }}</div><div class="dashboard-metric-note"><i class="bi bi-box"></i> {{ period_label }}</div></div>
+            <span class="dashboard-metric-icon"><i class="bi bi-box-seam"></i></span>
+        </article>
+    </section>
+
+    <section class="dashboard-main-grid">
+        <article class="dashboard-panel">
+            <div class="dashboard-panel-header">
+                <h2 class="dashboard-panel-title"><i class="bi bi-bullseye"></i>Today's Action Center</h2>
+                <span class="dashboard-count">{{ inventory_out_of_stock_count|add:upcoming_expiry_count|add:customer_due_count|add:purchase_pending_count }} Pending</span>
             </div>
-            <div class="modal-body">
-                <p class="text-muted small">You can press these function keys anywhere on EasyPharma to navigate instantly:</p>
-                <div class="row g-2">
-                    <div class="col-6"><span class="badge bg-light text-dark border me-1">F1</span> POS / New Sale</div>
-                    <div class="col-6"><span class="badge bg-light text-dark border me-1">F2</span> Purchase Entry</div>
-                    <div class="col-6"><span class="badge bg-light text-dark border me-1">F3</span> Sales Returns</div>
-                    <div class="col-6"><span class="badge bg-light text-dark border me-1">F4</span> Patient Wise Sales</div>
-                    <div class="col-6"><span class="badge bg-light text-dark border me-1">F5</span> Focus POS Search</div>
-                    <div class="col-6"><span class="badge bg-light text-dark border me-1">F6</span> Product History</div>
-                    <div class="col-6"><span class="badge bg-light text-dark border me-1">F7</span> Daily Sale Report</div>
-                    <div class="col-6"><span class="badge bg-light text-dark border me-1">F8</span> Counter Sale Mode</div>
-                    <div class="col-6"><span class="badge bg-light text-dark border me-1">F9</span> Global Search</div>
-                    <div class="col-6"><span class="badge bg-light text-dark border me-1">F12</span> Save &amp; Complete Billing</div>
+            <div class="dashboard-panel-body dashboard-action-list">
+                <a class="dashboard-action" href="{% url 'stock_report' %}?filter=out_of_stock">
+                    <span class="dashboard-action-icon"><i class="bi bi-box-seam"></i></span><span class="dashboard-action-copy"><span class="dashboard-action-name">Out of Stock</span><span class="dashboard-action-sub">Products need replenishment</span></span><span class="dashboard-count">{{ inventory_out_of_stock_count }}</span><i class="bi bi-chevron-right small text-muted"></i>
+                </a>
+                <a class="dashboard-action" href="{% url 'stock_report' %}?filter=near_expiry">
+                    <span class="dashboard-action-icon"><i class="bi bi-calendar2-week"></i></span><span class="dashboard-action-copy"><span class="dashboard-action-name">Expiry Approaching</span><span class="dashboard-action-sub">Within the next 90 days</span></span><span class="dashboard-count">{{ upcoming_expiry_count }}</span><i class="bi bi-chevron-right small text-muted"></i>
+                </a>
+                <a class="dashboard-action" href="{% url 'customer_payment' %}">
+                    <span class="dashboard-action-icon"><i class="bi bi-people"></i></span><span class="dashboard-action-copy"><span class="dashboard-action-name">Customer Payments Pending</span><span class="dashboard-action-sub">Outstanding customer accounts</span></span><span class="dashboard-count">{{ customer_due_count }}</span><i class="bi bi-chevron-right small text-muted"></i>
+                </a>
+                <a class="dashboard-action" href="{% url 'supplier_outstanding' %}">
+                    <span class="dashboard-action-icon"><i class="bi bi-truck"></i></span><span class="dashboard-action-copy"><span class="dashboard-action-name">Purchase Bills Pending</span><span class="dashboard-action-sub">Credit bills to settle</span></span><span class="dashboard-count">{{ purchase_pending_count }}</span><i class="bi bi-chevron-right small text-muted"></i>
+                </a>
+            </div>
+        </article>
+
+        <article class="dashboard-panel">
+            <div class="dashboard-panel-header">
+                <h2 class="dashboard-panel-title"><i class="bi bi-bar-chart-line"></i>Sales Trend</h2>
+                <select id="salesTrendRange" class="dashboard-chart-select" aria-label="Sales trend range">
+                    <option value="week">This Week</option>
+                    <option value="month">Last 30 Days</option>
+                    <option value="year">12 Months</option>
+                </select>
+            </div>
+            <div class="dashboard-chart-wrap"><canvas id="salesTrendChart"></canvas></div>
+        </article>
+
+        <article class="dashboard-panel dashboard-payment-panel">
+            <div class="dashboard-panel-header"><h2 class="dashboard-panel-title"><i class="bi bi-wallet2"></i>Payment Collection ({{ period_label }})</h2></div>
+            <div class="dashboard-panel-body">
+                <div><div class="dashboard-payment-total">₹{{ period_revenue|floatformat:0 }} <small class="text-muted fw-normal">Total Sales</small></div><div class="dashboard-empty" id="paymentEmpty" {% if payment_labels %}hidden{% endif %}>No collections for this period.</div></div>
+                <div class="dashboard-payment-chart"><canvas id="paymentChart"></canvas></div>
+            </div>
+        </article>
+    </section>
+
+    <section class="dashboard-main-grid dashboard-inventory-grid">
+        <div class="dashboard-health-stack">
+            <article class="dashboard-panel">
+                <div class="dashboard-panel-header">
+                    <h2 class="dashboard-panel-title"><i class="bi bi-boxes"></i>Inventory Health</h2>
+                    <span class="dashboard-stock-value">₹{{ inventory_value|floatformat:0 }}</span>
+                </div>
+                <div class="dashboard-panel-body dashboard-health-grid">
+                    <div class="dashboard-health-item"><span class="dashboard-health-number">{{ inventory_total_products }}</span><span class="dashboard-health-label">Products</span></div>
+                    <div class="dashboard-health-item"><span class="dashboard-health-number">{{ inventory_in_stock_count }}</span><span class="dashboard-health-label">In Stock</span></div>
+                    <div class="dashboard-health-item"><span class="dashboard-health-number">{{ inventory_low_stock_count }}</span><span class="dashboard-health-label">Low Stock</span></div>
+                    <div class="dashboard-health-item"><span class="dashboard-health-number">{{ inventory_out_of_stock_count }}</span><span class="dashboard-health-label">Out of Stock</span></div>
+                </div>
+            </article>
+            <article class="dashboard-panel">
+                <div class="dashboard-panel-header"><h2 class="dashboard-panel-title"><i class="bi bi-wallet"></i>Outstanding (Khata)</h2></div>
+                <div class="dashboard-panel-body">
+                    <a class="dashboard-outstanding-link" href="{% url 'customer_payment' %}"><span><i class="bi bi-people me-2 text-primary"></i>Customer Outstanding</span><strong>₹{{ customer_due_total|floatformat:0 }}</strong></a>
+                    <a class="dashboard-outstanding-link" href="{% url 'supplier_outstanding' %}"><span><i class="bi bi-truck me-2 text-primary"></i>Supplier Outstanding</span><strong>₹{{ supplier_due_total|floatformat:0 }}</strong></a>
+                </div>
+            </article>
+        </div>
+
+        <article class="dashboard-panel dashboard-expiry-panel">
+            <div class="dashboard-panel-header">
+                <h2 class="dashboard-panel-title text-danger"><i class="bi bi-calendar-x text-danger"></i>Expiry Items – Upcoming &amp; Expired</h2>
+                <div class="dashboard-expiry-filters" role="group" aria-label="Filter expiry items">
+                    <button class="dashboard-expiry-filter active" data-expiry-filter="all">All ({{ near_expiry_count }})</button>
+                    <button class="dashboard-expiry-filter" data-expiry-filter="30">≤ 30 Days ({{ exp_30_count }})</button>
+                    <button class="dashboard-expiry-filter" data-expiry-filter="60">≤ 60 Days ({{ exp_30_count|add:exp_60_count }})</button>
+                    <button class="dashboard-expiry-filter" data-expiry-filter="90">≤ 90 Days ({{ upcoming_expiry_count }})</button>
+                    <button class="dashboard-expiry-filter" data-expiry-filter="expired">Expired ({{ expired_count }})</button>
                 </div>
             </div>
-            <div class="modal-footer border-0 pt-0">
-                <button type="button" class="btn btn-secondary btn-sm rounded-pill px-4" data-bs-dismiss="modal">Close</button>
+            <div class="dashboard-expiry-table-wrap">
+                <table class="table table-sm dashboard-expiry-table">
+                    <thead><tr><th>#</th><th>Product / Medicine</th><th>Batch No.</th><th>Expiry Date</th><th>Qty</th><th>Stock Value</th><th>Status</th><th></th></tr></thead>
+                    <tbody id="expiryTableBody">
+                        {% for batch in near_expiry_batches %}
+                        <tr data-expiry-row="{{ batch.id }}" data-expired="{{ batch.is_expired|yesno:'true,false' }}" data-days="{{ batch.days_left }}" class="{% if batch.is_expired %}expired-row{% endif %}">
+                            <td>{{ forloop.counter }}</td><td class="fw-semibold">{{ batch.product_name }}</td><td>{{ batch.batch_number }}</td><td>{{ batch.expiry_date }}</td><td>{{ batch.stock }}</td><td>₹{{ batch.total_value|floatformat:0 }}</td>
+                            <td>
+                                {% if batch.is_expired %}<span class="expiry-status expired">Expired</span>
+                                {% elif batch.days_left <= 30 %}<span class="expiry-status">≤ 30 Days</span>
+                                {% elif batch.days_left <= 60 %}<span class="expiry-status safe">≤ 60 Days</span>
+                                {% else %}<span class="expiry-status safe">≤ 90 Days</span>{% endif %}
+                            </td>
+                            <td>{% if batch.is_expired %}<button class="dashboard-delete-expired" type="button" onclick="removeExpiredBatch({{ batch.id }})" title="Write off expired batch"><i class="bi bi-trash"></i></button>{% endif %}</td>
+                        </tr>
+                        {% empty %}
+                        <tr><td colspan="8" class="dashboard-empty">No upcoming or expired batches.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
             </div>
-        </div>
-    </div>
-</div>
+            <div class="dashboard-expiry-footer">
+                <span>Near-expiry stock: <strong>₹{{ upcoming_stock_value|floatformat:0 }}</strong> &nbsp;·&nbsp; Expired stock: <strong>₹{{ expired_stock_value|floatformat:0 }}</strong></span>
+                <a href="{% url 'stock_report' %}?filter=near_expiry">View All Expiry Items <i class="bi bi-arrow-right"></i></a>
+            </div>
+        </article>
+    </section>
 
-<!-- Chart.js Library -->
-<script src="{% static 'vendor/chartjs/chart.umd.js' %}"></script>
+    <section class="dashboard-lower-grid">
+        <article class="dashboard-panel">
+            <div class="dashboard-panel-header"><h2 class="dashboard-panel-title"><i class="bi bi-trophy text-warning"></i>Top Selling Medicines ({{ period_label }})</h2><a href="{% url 'pos_list' %}" class="small text-success fw-bold text-decoration-none">View all</a></div>
+            <table class="table table-sm dashboard-top-products">
+                <thead><tr><th>#</th><th>Product</th><th class="text-end">Qty</th></tr></thead>
+                <tbody>
+                    {% for product in top_products %}
+                    <tr><td>{{ forloop.counter }}</td><td class="fw-semibold">{{ product.product_name }}</td><td class="text-end">{{ product.total_qty }}</td></tr>
+                    {% empty %}<tr><td colspan="3" class="dashboard-empty">No sales recorded for this period.</td></tr>{% endfor %}
+                </tbody>
+            </table>
+        </article>
+
+        <article class="dashboard-panel">
+            <div class="dashboard-panel-header"><h2 class="dashboard-panel-title"><i class="bi bi-hourglass-split text-warning"></i>Slow / Non-Moving Stock</h2><a href="{% url 'stock_report' %}" class="small text-success fw-bold text-decoration-none">View all</a></div>
+            <div class="dashboard-panel-body">
+                <div class="dashboard-slow-row"><span><i class="bi bi-box text-warning"></i>Slow Moving (30–60 Days)</span><strong>{{ slow_moving_counts.days_30_60 }} products</strong></div>
+                <div class="dashboard-slow-row"><span><i class="bi bi-box text-danger"></i>Non-Moving (60–90 Days)</span><strong>{{ slow_moving_counts.days_60_90 }} products</strong></div>
+                <div class="dashboard-slow-row"><span><i class="bi bi-exclamation-octagon text-danger"></i>No Sales (90+ Days)</span><strong>{{ slow_moving_counts.over_90 }} products</strong></div>
+            </div>
+        </article>
+
+        <article class="dashboard-panel">
+            <div class="dashboard-panel-header"><h2 class="dashboard-panel-title"><i class="bi bi-capsule"></i>Refill &amp; Follow-up</h2><a href="{% url 'prescription_reminders' %}" class="small text-success fw-bold text-decoration-none">View all</a></div>
+            <div class="dashboard-panel-body">
+                <div class="dashboard-refill-row"><span><i class="bi bi-people fs-5 text-success"></i><span>Medicine Refill Due<small class="d-block fw-normal text-muted">{{ refill_due_count }} pending reminders</small></span></span><a href="{% url 'prescription_reminders' %}"><i class="bi bi-whatsapp"></i> Send Reminder</a></div>
+                <div class="dashboard-refill-row"><span><i class="bi bi-calendar-check fs-5 text-success"></i><span>Prescription Follow-up<small class="d-block fw-normal text-muted">{{ refill_due_count }} customers to follow up</small></span></span><a href="{% url 'prescription_reminders' %}">Open list</a></div>
+            </div>
+        </article>
+    </section>
+</main>
+
 <script>
-    if (typeof Chart === 'undefined') {
-        document.write('<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.js"><\/script>');
-    }
-</script>
+    const trendSeries = {
+        week: { labels: {{ daily_labels|safe }}, values: {{ daily_sales|safe }} },
+        month: { labels: {{ labels_last_30_days|safe }}, values: {{ sales_last_30_days|safe }} },
+        year: { labels: {{ labels_revenue|safe }}, values: {{ revenue_trend|safe }} }
+    };
 
-<!-- Analytics & Shortcuts Scripts -->
-<script>
-    function getCookie(name) {
-        let cookieValue = null;
-        if (document.cookie && document.cookie !== '') {
-            const cookies = document.cookie.split(';');
-            for (let i = 0; i < cookies.length; i++) {
-                const cookie = cookies[i].trim();
-                if (cookie.substring(0, name.length + 1) === (name + '=')) {
-                    cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
-                    break;
-                }
-            }
-        }
-        return cookieValue;
-    }
-
-    // Chart Data parsed from context
-    const trendLabels = {{ trend_labels_json|safe }};
-    const trendSales = {{ trend_sales_json|safe }};
-    const trendPurchase = {{ trend_purchase_json|safe }};
-
-    let nearExpiryScrollFrame = null;
-    let nearExpiryScrollPaused = false;
-    let nearExpiryPreviousFrame = null;
-
-    function updateNearExpiryAutoScroll() {
-        const scroller = document.getElementById('nearExpiryScroll');
-        const table = document.getElementById('nearExpiryTable');
-        const originalBody = table ? table.tBodies[0] : null;
-        if (!scroller || !originalBody) return;
-
-        const visibleRows = Array.from(originalBody.querySelectorAll('.expiry-data-row'))
-            .filter(row => row.style.display !== 'none');
-        const shouldScroll = visibleRows.length > 5;
-        scroller.classList.toggle('is-auto-scrolling', shouldScroll);
-
-        if (!shouldScroll) {
-            if (nearExpiryScrollFrame !== null) {
-                cancelAnimationFrame(nearExpiryScrollFrame);
-                nearExpiryScrollFrame = null;
-            }
-            nearExpiryPreviousFrame = null;
-            const loopCopy = table.querySelector('tbody[data-expiry-loop-copy]');
-            if (loopCopy) loopCopy.remove();
-            scroller.style.maxHeight = '';
-            scroller.scrollTop = 0;
-            return;
-        }
-
-        let loopCopy = table.querySelector('tbody[data-expiry-loop-copy]');
-        if (!loopCopy) {
-            loopCopy = originalBody.cloneNode(true);
-            loopCopy.dataset.expiryLoopCopy = 'true';
-            loopCopy.setAttribute('aria-hidden', 'true');
-            loopCopy.style.pointerEvents = 'none';
-            loopCopy.querySelectorAll('.expiry-data-row').forEach(row => {
-                row.dataset.loopCopyId = row.id.replace('exp-row-', '');
-                row.removeAttribute('id');
-            });
-            loopCopy.querySelectorAll('[id]').forEach(element => element.removeAttribute('id'));
-            loopCopy.querySelectorAll('a, button').forEach(element => {
-                element.removeAttribute('href');
-                element.removeAttribute('onclick');
-                element.setAttribute('tabindex', '-1');
-            });
-            table.appendChild(loopCopy);
-        }
-
-        const header = scroller.querySelector('thead');
-        const visibleRowsHeight = visibleRows.slice(0, 5)
-            .reduce((height, row) => height + row.getBoundingClientRect().height, 0);
-        const headerHeight = header ? header.getBoundingClientRect().height : 0;
-        scroller.style.maxHeight = `${Math.min(320, headerHeight + visibleRowsHeight + 1)}px`;
-
-        if (nearExpiryScrollFrame !== null) return;
-
-        function scrollExpiryList(timestamp) {
-            if (!nearExpiryScrollPaused) {
-                const elapsed = nearExpiryPreviousFrame === null
-                    ? 0
-                    : Math.min(timestamp - nearExpiryPreviousFrame, 50);
-                const loopHeight = originalBody.getBoundingClientRect().height;
-
-                if (loopHeight > 0) {
-                    scroller.scrollTop += elapsed * 0.06;
-                    if (scroller.scrollTop >= loopHeight) {
-                        scroller.scrollTop -= loopHeight;
-                    }
-                }
-            }
-
-            nearExpiryPreviousFrame = timestamp;
-            nearExpiryScrollFrame = requestAnimationFrame(scrollExpiryList);
-        }
-
-        nearExpiryScrollFrame = requestAnimationFrame(scrollExpiryList);
-    }
-
-    const nearExpiryScroller = document.getElementById('nearExpiryScroll');
-    if (nearExpiryScroller) {
-        nearExpiryScroller.addEventListener('mouseenter', function() {
-            nearExpiryScrollPaused = true;
-        });
-        nearExpiryScroller.addEventListener('mouseleave', function() {
-            nearExpiryScrollPaused = false;
-            nearExpiryPreviousFrame = null;
-        });
-        updateNearExpiryAutoScroll();
-    }
-
-    document.addEventListener('DOMContentLoaded', function() {
-        // 1. Dynamic Greeting
-        const greetingEl = document.getElementById('dashGreeting');
-        if (greetingEl) {
+    document.addEventListener('DOMContentLoaded', function () {
+        const greeting = document.getElementById('dashboardGreeting');
+        if (greeting) {
             const hour = new Date().getHours();
-            let greeting = "Good Evening";
-            if (hour < 12) {
-                greeting = "Good Morning";
-            } else if (hour < 17) {
-                greeting = "Good Afternoon";
+            const greetingText = hour < 12 ? 'Good morning' : (hour < 17 ? 'Good afternoon' : 'Good evening');
+            greeting.textContent = `${greetingText}, {{ user_role|escapejs }} 👋`;
+        }
+
+        const search = document.getElementById('dashboardSearch');
+        document.addEventListener('keydown', function (event) {
+            if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+                event.preventDefault();
+                search.focus();
             }
-            greetingEl.textContent = `${greeting}, {{ user_role }} 👋`;
-        }
+        });
 
-        // 2. Sales Trend (Line Area Chart)
-        const salesTrendCtx = document.getElementById('salesTrendChart');
-        if (salesTrendCtx) {
-            new Chart(salesTrendCtx, {
-                type: 'line',
+        const salesCanvas = document.getElementById('salesTrendChart');
+        const rangeSelect = document.getElementById('salesTrendRange');
+        let salesChart;
+        if (salesCanvas && window.Chart) {
+            salesChart = new Chart(salesCanvas, {
+                type: 'bar',
                 data: {
-                    labels: trendLabels,
-                    datasets: [
-                        {
-                            label: 'Sales',
-                            data: trendSales,
-                            borderColor: '#2563eb',
-                            backgroundColor: 'rgba(37, 99, 235, 0.12)',
-                            tension: 0.4,
-                            fill: true,
-                            pointRadius: 4,
-                            pointHoverRadius: 6,
-                            pointBackgroundColor: '#2563eb',
-                            borderWidth: 2.5
-                        },
-                        {
-                            label: 'Purchase',
-                            data: trendPurchase,
-                            borderColor: '#10b981',
-                            backgroundColor: 'rgba(16, 185, 129, 0.08)',
-                            tension: 0.4,
-                            fill: true,
-                            pointRadius: 4,
-                            pointHoverRadius: 6,
-                            pointBackgroundColor: '#10b981',
-                            borderWidth: 2.5
-                        }
-                    ]
+                    labels: trendSeries.week.labels,
+                    datasets: [{
+                        label: 'Sales',
+                        data: trendSeries.week.values,
+                        backgroundColor: ['#87e2b2', '#87e2b2', '#87e2b2', '#87e2b2', '#87e2b2', '#87e2b2', '#08a66a'],
+                        borderRadius: 2,
+                        maxBarThickness: 30
+                    }]
                 },
                 options: {
                     responsive: true,
                     maintainAspectRatio: false,
-                    plugins: {
-                        legend: { display: false },
-                        tooltip: {
-                            backgroundColor: 'rgba(15, 23, 42, 0.85)',
-                            padding: 10,
-                            cornerRadius: 8,
-                            callbacks: {
-                                label: function(context) {
-                                    return context.dataset.label + ': ₹' + context.parsed.y.toLocaleString();
-                                }
-                            }
-                        }
-                    },
+                    plugins: { legend: { display: false } },
                     scales: {
-                        x: {
-                            grid: { display: false },
-                            ticks: { font: { size: 10 }, color: '#64748b' }
-                        },
-                        y: {
-                            beginAtZero: true,
-                            grid: { color: 'rgba(226, 232, 240, 0.6)' },
-                            ticks: {
-                                font: { size: 10 },
-                                color: '#64748b',
-                                callback: function(val) {
-                                    if (val >= 100000) return (val / 100000).toFixed(1) + 'L';
-                                    if (val >= 1000) return (val / 1000) + 'K';
-                                    return val;
-                                }
-                            }
-                        }
+                        y: { beginAtZero: true, ticks: { font: { size: 11 }, callback: value => value >= 1000 ? `${value / 1000}K` : value }, grid: { color: '#edf1f6' } },
+                        x: { grid: { display: false }, ticks: { font: { size: 11 } } }
                     }
                 }
+            });
+            rangeSelect.addEventListener('change', function () {
+                const series = trendSeries[this.value];
+                salesChart.data.labels = series.labels;
+                salesChart.data.datasets[0].data = series.values;
+                salesChart.data.datasets[0].backgroundColor = series.values.map((_, index) =>
+                    index === series.values.length - 1 ? '#08a66a' : '#87e2b2'
+                );
+                salesChart.update();
             });
         }
 
-        // 3. Stock Status Donut Chart
-        const stockDonutCtx = document.getElementById('stockStatusDonut');
-        if (stockDonutCtx) {
-            new Chart(stockDonutCtx, {
+        const paymentLabels = {{ payment_labels|safe }};
+        const paymentData = {{ payment_data|safe }};
+        const paymentColors = {{ payment_colors|safe }};
+        const paymentCanvas = document.getElementById('paymentChart');
+        if (paymentCanvas && window.Chart && paymentData.length) {
+            new Chart(paymentCanvas, {
                 type: 'doughnut',
-                data: {
-                    labels: ['In Stock', 'Low Stock', 'Out of Stock', 'Near Expiry'],
-                    datasets: [{
-                        data: [
-                            {{ in_stock_count }},
-                            {{ low_stock_count }},
-                            {{ out_of_stock_count }},
-                            {{ near_expiry_count }}
-                        ],
-                        backgroundColor: ['#10b981', '#f59e0b', '#ef4444', '#3b82f6'],
-                        borderWidth: 2,
-                        borderColor: '#ffffff'
-                    }]
-                },
+                data: { labels: paymentLabels, datasets: [{ data: paymentData, backgroundColor: paymentColors, borderColor: '#fff', borderWidth: 3 }] },
                 options: {
                     responsive: true,
                     maintainAspectRatio: false,
-                    cutout: '72%',
+                    cutout: '68%',
                     plugins: {
-                        legend: { display: false },
-                        tooltip: {
-                            callbacks: {
-                                label: function(context) {
-                                    return context.label + ': ' + context.parsed.toLocaleString();
-                                }
-                            }
-                        }
+                        legend: { position: 'right', labels: { boxWidth: 10, boxHeight: 10, padding: 12, font: { size: 11 } } },
+                        tooltip: { callbacks: { label: context => `${context.label}: ₹${Number(context.parsed).toLocaleString('en-IN')}` } }
                     }
                 }
             });
+            document.getElementById('paymentEmpty').hidden = true;
         }
 
-        // 4. Business Health Speedometer / Semi-circular Gauge Chart
-        const healthCtx = document.getElementById('businessHealthGauge');
-        if (healthCtx) {
-            const score = {{ business_score }};
-            new Chart(healthCtx, {
-                type: 'doughnut',
-                data: {
-                    datasets: [{
-                        data: [score, 100 - score],
-                        backgroundColor: ['#10b981', '#e2e8f0'],
-                        borderWidth: 0,
-                        circumference: 180,
-                        rotation: -90
-                    }]
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    cutout: '80%',
-                    plugins: {
-                        tooltip: { enabled: false },
-                        legend: { display: false }
-                    }
-                }
+        const expiryTableBody = document.getElementById('expiryTableBody');
+        let activeExpiryFilter = 'all';
+        function applyExpiryFilter(filter) {
+            activeExpiryFilter = filter;
+            expiryTableBody.classList.remove('expiry-ticker-track');
+            expiryTableBody.style.removeProperty('--expiry-scroll-distance');
+            expiryTableBody.style.removeProperty('--expiry-scroll-duration');
+            expiryTableBody.querySelectorAll('[data-expiry-copy="true"]').forEach(row => row.remove());
+
+            const rows = Array.from(expiryTableBody.querySelectorAll('tr[data-expiry-row]:not([data-expiry-copy="true"])'));
+            rows.forEach(function (row) {
+                const expired = row.dataset.expired === 'true';
+                const days = Number(row.dataset.days);
+                const visible = filter === 'all' ||
+                    (filter === 'expired' && expired) ||
+                    (filter === '30' && !expired && days <= 30) ||
+                    (filter === '60' && !expired && days <= 60) ||
+                    (filter === '90' && !expired);
+                row.hidden = !visible;
             });
+
+            const visibleRows = rows.filter(row => !row.hidden);
+            if (visibleRows.length > 4 && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+                const scrollDistance = visibleRows.reduce((total, row) => total + row.getBoundingClientRect().height, 0);
+                visibleRows.forEach(function (row) {
+                    const copy = row.cloneNode(true);
+                    copy.dataset.expiryCopy = 'true';
+                    expiryTableBody.appendChild(copy);
+                });
+                expiryTableBody.style.setProperty('--expiry-scroll-distance', `-${scrollDistance}px`);
+                expiryTableBody.style.setProperty('--expiry-scroll-duration', `${Math.max(14, visibleRows.length * 1.4)}s`);
+                expiryTableBody.classList.add('expiry-ticker-track');
+            }
         }
+        window.refreshDashboardExpiryTicker = function () {
+            applyExpiryFilter(activeExpiryFilter);
+        };
+        document.querySelectorAll('[data-expiry-filter]').forEach(function (button) {
+            button.addEventListener('click', function () {
+                document.querySelectorAll('[data-expiry-filter]').forEach(item => item.classList.remove('active'));
+                this.classList.add('active');
+                applyExpiryFilter(this.dataset.expiryFilter);
+            });
+        });
+        applyExpiryFilter('all');
     });
 
-    // ── Table Near Expiry Filter Tabs ─────────────────────────────
-    function filterNearExpiry(cat) {
-        const buttons = document.querySelectorAll('.pill-filter-btn');
-        buttons.forEach(b => {
-            b.classList.remove('active-30', 'active-60', 'active-90');
-        });
-
-        if (event && event.target) {
-            event.target.classList.add(cat === '<=30' ? 'active-30' : (cat === '31-60' ? 'active-60' : (cat === '61-90' ? 'active-90' : 'active-30')));
-        }
-
-        const rows = document.querySelectorAll('.expiry-data-row');
-        rows.forEach(r => {
-            if (cat === 'all' || r.getAttribute('data-cat') === cat) {
-                r.style.display = '';
-            } else {
-                r.style.display = 'none';
-            }
-        });
-        const scroller = document.getElementById('nearExpiryScroll');
-        if (scroller) scroller.scrollTop = 0;
-        updateNearExpiryAutoScroll();
-    }
-
-    // ── Discard Expired Stock Action ──────────────────────────────
-    function removeExpiredBatchRows(batchId) {
-        const scroller = document.getElementById('nearExpiryScroll');
-        if (!scroller) return;
-
-        const batchIdText = String(batchId);
-        const rows = Array.from(scroller.querySelectorAll('.expiry-data-row')).filter(row =>
-            row.id === 'exp-row-' + batchIdText || row.dataset.loopCopyId === batchIdText
-        );
-        rows.forEach(row => {
-            row.style.transition = 'all 0.3s ease';
-            row.style.opacity = '0';
-        });
-        setTimeout(() => {
-            rows.forEach(row => row.remove());
-            updateNearExpiryAutoScroll();
-        }, 300);
+    function getCsrfToken() {
+        const item = document.cookie.split('; ').find(row => row.startsWith('csrftoken='));
+        return item ? decodeURIComponent(item.split('=')[1]) : '';
     }
 
     async function removeExpiredBatch(batchId) {
-        if (!confirm('Are you sure you want to write-off this expired batch from stock?')) return;
-        
+        if (!confirm('Write off this expired batch from stock?')) return;
         try {
             const response = await fetch('/api/stock/remove-expired-batch/', {
                 method: 'POST',
+                credentials: 'same-origin',
                 headers: {
                     'Content-Type': 'application/json',
-                    'X-CSRFToken': getCookie('csrftoken') || '{{ csrf_token }}',
+                    'X-CSRFToken': getCsrfToken(),
                     'X-Requested-With': 'XMLHttpRequest'
                 },
                 body: JSON.stringify({ batch_id: batchId })
             });
-            await response.json();
-            removeExpiredBatchRows(batchId);
-        } catch (e) {
-            removeExpiredBatchRows(batchId);
+            const result = await response.json();
+            if (!response.ok || !result.success) {
+                alert(result.error || 'Could not remove the expired batch.');
+                return;
+            }
+            document.querySelectorAll(`[data-expiry-row="${batchId}"]`).forEach(row => row.remove());
+            if (window.refreshDashboardExpiryTicker) window.refreshDashboardExpiryTicker();
+        } catch {
+            alert('Could not reach the server to remove the expired batch.');
         }
     }
-
-    // ── Counter Sale Mode Toggle (F8) ─────────────────────────────
-    let counterSaleModeActive = true;
-    function toggleCounterSaleMode() {
-        counterSaleModeActive = !counterSaleModeActive;
-        const el = document.getElementById('counterSaleShortcut');
-        if (el) {
-            if (counterSaleModeActive) {
-                el.classList.add('active-shortcut');
-            } else {
-                el.classList.remove('active-shortcut');
-            }
-        }
-    }
-
-    // ── Keyboard Shortcuts (F1 - F12 & Ctrl+K) ────────────────────
-    window.addEventListener('keydown', function(e) {
-        if ((e.ctrlKey && (e.key === 'k' || e.key === 'K')) || e.key === 'F9' || e.key === 'F5') {
-            e.preventDefault();
-            const searchInput = document.getElementById('globalDashSearch');
-            if (searchInput) {
-                searchInput.focus();
-                searchInput.select();
-            }
-            return;
-        }
-
-        switch(e.key) {
-            case 'F1':
-                e.preventDefault();
-                window.location.href = "{% url 'pos' %}";
-                break;
-            case 'F2':
-                e.preventDefault();
-                window.location.href = "{% url 'purchase_entry' %}";
-                break;
-            case 'F3':
-                e.preventDefault();
-                window.location.href = "{% url 'pos_returns' %}";
-                break;
-            case 'F4':
-                e.preventDefault();
-                window.location.href = "{% url 'patient_wise_sales' %}";
-                break;
-            case 'F6':
-                e.preventDefault();
-                window.location.href = "{% url 'product_history' %}";
-                break;
-            case 'F7':
-                e.preventDefault();
-                window.location.href = "{% url 'daily_sale_report' %}";
-                break;
-            case 'F8':
-                e.preventDefault();
-                toggleCounterSaleMode();
-                break;
-            case 'F12':
-                e.preventDefault();
-                window.location.href = "{% url 'pos' %}";
-                break;
-        }
-    });
 </script>
 {% endblock content %}

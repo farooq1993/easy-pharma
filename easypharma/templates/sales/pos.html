@@ -171,7 +171,13 @@
                         </div>
 
                         <div class="col-6">
-                            <label for="doctorName" class="form-label pos-field-label">Doctor <span>*</span></label>
+                            <div class="d-flex justify-content-between align-items-center">
+                                <label for="doctorName" class="form-label pos-field-label mb-1">Doctor <span>*</span></label>
+                                <button type="button" class="btn btn-sm btn-outline-primary rounded-pill px-2 py-0 mb-1"
+                                    data-bs-toggle="modal" data-bs-target="#quickAddDoctorModal">
+                                    <i class="fas fa-plus me-1"></i>Add New
+                                </button>
+                            </div>
                             <input type="text"
                                 id="doctorName"
                                 list="doctorList"
@@ -473,6 +479,60 @@
                 <button type="button" class="btn btn-primary rounded-pill px-4" id="nextStepBtn">Scan & Next</button>
                 <button type="button" class="btn btn-success rounded-pill px-4 d-none" id="applyCartBtn">Apply to Cart</button>
             </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="quickAddDoctorModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable">
+        <div class="modal-content border-0 shadow-lg rounded-4">
+            <form id="quickAddDoctorForm">
+                <div class="modal-header border-0 pb-0">
+                    <h5 class="modal-title fw-bold"><i class="fas fa-user-md me-2 text-primary"></i>Add Doctor</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="row g-3">
+                        <div class="col-12">
+                            <label for="quickDoctorName" class="form-label fw-semibold">Doctor name <span class="text-danger">*</span></label>
+                            <input type="text" id="quickDoctorName" class="form-control" maxlength="200" required autocomplete="off">
+                        </div>
+                        <div class="col-md-6">
+                            <label for="quickDoctorPhone" class="form-label fw-semibold">Phone</label>
+                            <input type="tel" id="quickDoctorPhone" class="form-control" maxlength="20" autocomplete="off">
+                        </div>
+                        <div class="col-md-6">
+                            <label for="quickDoctorEmail" class="form-label fw-semibold">Email</label>
+                            <input type="email" id="quickDoctorEmail" class="form-control" maxlength="254" autocomplete="off">
+                        </div>
+                        <div class="col-md-6">
+                            <label for="quickDoctorQualification" class="form-label fw-semibold">Qualification</label>
+                            <input type="text" id="quickDoctorQualification" class="form-control" maxlength="120">
+                        </div>
+                        <div class="col-md-6">
+                            <label for="quickDoctorSpecialization" class="form-label fw-semibold">Specialization</label>
+                            <input type="text" id="quickDoctorSpecialization" class="form-control" maxlength="200">
+                        </div>
+                        <div class="col-md-6">
+                            <label for="quickDoctorCommission" class="form-label fw-semibold">Doctor commission (%)</label>
+                            <input type="number" id="quickDoctorCommission" class="form-control" min="0" max="100" step="0.01" value="0">
+                        </div>
+                        <div class="col-md-6 d-flex align-items-end">
+                            <div class="form-check mb-2">
+                                <input type="checkbox" id="quickDoctorDefault" class="form-check-input">
+                                <label for="quickDoctorDefault" class="form-check-label fw-semibold">Set as default doctor</label>
+                            </div>
+                        </div>
+                    </div>
+                    <div id="quickDoctorError" class="text-danger small mt-2" role="alert" hidden></div>
+                </div>
+                <div class="modal-footer border-0 pt-0">
+                    <button type="button" class="btn btn-light rounded-pill px-3" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" id="quickDoctorSubmit" class="btn btn-primary rounded-pill px-3">
+                        <i class="fas fa-plus me-1"></i>Create Doctor
+                    </button>
+                </div>
+            </form>
         </div>
     </div>
 </div>
@@ -812,9 +872,10 @@
         editData: {% if edit_data %}{{ edit_data|safe }}{% else %}null{% endif %},
         nextInvoiceNumber: "{% if next_invoice_number %}{{ next_invoice_number }}{% endif %}",
         defaultDoctorName: "{% if default_doctor %}{{ default_doctor.name|escapejs }}{% endif %}",
+        doctorApiUrl: "{% url 'doctor_api' %}",
         patientSearchUrl: "{% url 'pos_patient_search_api' %}",
         csrfToken: '{{ csrf_token }}'
     };
 </script>
-<script src="{% static 'js/sales/pos.js' %}?v=2.8.0"></script>
+<script src="{% static 'js/sales/pos.js' %}?v=2.8.1"></script>
 {% endblock %}

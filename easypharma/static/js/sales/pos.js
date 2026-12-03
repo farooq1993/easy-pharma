@@ -31,6 +31,7 @@
 
     const pharmacyInfo = window.POS_CONFIG?.pharmacyInfo || {};
     const tenantCity = window.POS_CONFIG?.tenantCity || "";
+    let defaultDoctorName = window.POS_CONFIG?.defaultDoctorName || "";
 
     const printSetup = window.POS_CONFIG?.printSetup || {};
     const PATIENT_NAME_DIRECTORY_TTL_MS = 2 * 24 * 60 * 60 * 1000;
@@ -383,6 +384,112 @@
             setTimeout(() => toast.remove(), 500);
         }, 4000);
     }
+
+    function initializeDoctorQuickAdd() {
+        const form = document.getElementById('quickAddDoctorForm');
+        const nameInput = document.getElementById('quickDoctorName');
+        const phoneInput = document.getElementById('quickDoctorPhone');
+        const emailInput = document.getElementById('quickDoctorEmail');
+        const qualificationInput = document.getElementById('quickDoctorQualification');
+        const specializationInput = document.getElementById('quickDoctorSpecialization');
+        const commissionInput = document.getElementById('quickDoctorCommission');
+        const defaultInput = document.getElementById('quickDoctorDefault');
+        const errorElement = document.getElementById('quickDoctorError');
+        const submitButton = document.getElementById('quickDoctorSubmit');
+        const doctorInput = document.getElementById('doctorName');
+        const doctorList = document.getElementById('doctorList');
+        const modalElement = document.getElementById('quickAddDoctorModal');
+        if (
+            !form || !nameInput || !phoneInput || !emailInput || !qualificationInput ||
+            !specializationInput || !commissionInput || !defaultInput || !errorElement ||
+            !submitButton || !doctorInput || !doctorList || !modalElement
+        ) return;
+
+        form.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            const name = nameInput.value.trim();
+            if (!name) {
+                nameInput.reportValidity();
+                return;
+            }
+
+            errorElement.hidden = true;
+            errorElement.textContent = '';
+            const existingDoctor = Array.from(doctorList.options).find(
+                (option) => option.value.trim().toLowerCase() === name.toLowerCase()
+            );
+            if (existingDoctor) {
+                doctorInput.value = existingDoctor.value;
+                doctorInput.dispatchEvent(new Event('input', { bubbles: true }));
+                doctorInput.dispatchEvent(new Event('change', { bubbles: true }));
+                if (typeof saveCurrentState === 'function') {
+                    saveCurrentState();
+                    savePosDraft();
+                }
+                bootstrap.Modal.getOrCreateInstance(modalElement).hide();
+                form.reset();
+                showToast('Doctor already exists and has been selected.', 'info');
+                return;
+            }
+
+            submitButton.disabled = true;
+            try {
+                const config = window.POS_CONFIG || {};
+                const doctorData = {
+                    name,
+                    phone: phoneInput.value.trim(),
+                    email: emailInput.value.trim(),
+                    qualification: qualificationInput.value.trim(),
+                    specialization: specializationInput.value.trim(),
+                    doctor_commission: commissionInput.value || '0',
+                    is_default: defaultInput.checked
+                };
+                const response = await fetch(config.doctorApiUrl, {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRFToken': config.csrfToken || ''
+                    },
+                    body: JSON.stringify(doctorData)
+                });
+                const result = await response.json();
+                if (!response.ok || !result.success) {
+                    throw new Error(result.error || 'Unable to create doctor.');
+                }
+
+                const option = document.createElement('option');
+                option.value = name;
+                doctorList.appendChild(option);
+                doctorInput.value = name;
+                if (doctorData.is_default) {
+                    defaultDoctorName = name;
+                    window.POS_CONFIG.defaultDoctorName = name;
+                }
+                doctorInput.dispatchEvent(new Event('input', { bubbles: true }));
+                doctorInput.dispatchEvent(new Event('change', { bubbles: true }));
+                if (typeof saveCurrentState === 'function') {
+                    saveCurrentState();
+                    savePosDraft();
+                }
+
+                bootstrap.Modal.getOrCreateInstance(modalElement).hide();
+                form.reset();
+                showToast('Doctor created and selected.', 'success');
+            } catch (error) {
+                errorElement.textContent = error.message || 'Unable to create doctor.';
+                errorElement.hidden = false;
+            } finally {
+                submitButton.disabled = false;
+            }
+        });
+
+        modalElement.addEventListener('hidden.bs.modal', () => {
+            errorElement.hidden = true;
+            errorElement.textContent = '';
+        });
+    }
+
     // ── Bill Number Badge ──
     function updateBillNumberDisplay() {
         const badge = document.getElementById('runningBillNumber');
@@ -401,6 +508,7 @@
     document.addEventListener('DOMContentLoaded', () => {
         updateBillNumberDisplay();
         initializePatientAutocomplete();
+        initializeDoctorQuickAdd();
         
         // ── Patient details Enter key navigation ──
         const navigationOrder = [
@@ -502,7 +610,7 @@
         document.getElementById('patientName').value = "";
         document.getElementById('patientAddress').value = tenantCity;
         document.getElementById('patientPhone').value = "";
-        document.getElementById('doctorName').value = window.POS_CONFIG?.defaultDoctorName || "";
+        document.getElementById('doctorName').value = defaultDoctorName;
 
         document.getElementById('patientName').readOnly = false;
         document.getElementById('patientAddress').readOnly = false;
@@ -2469,7 +2577,7 @@
 let bills = [{
     id: Date.now(),
     cart: [],
-    patient: { name: '', address: '', phone: '', doctor: '' },
+    patient: { name: '', address: tenantCity, phone: '', doctor: defaultDoctorName },
     active: true
 }];
 let activeBillIndex = 0;
@@ -2545,7 +2653,7 @@ window.clearPosDraftAndReset = function() {
     bills = [{
         id: Date.now(),
         cart: [],
-        patient: { name: '', address: '', phone: '', doctor: '' },
+        patient: { name: '', address: tenantCity, phone: '', doctor: defaultDoctorName },
         active: true
     }];
     activeBillIndex = 0;
@@ -2587,7 +2695,7 @@ function addNewBill() {
     const newBill = {
         id: Date.now(),
         cart: [],
-        patient: { name: '', address: '', phone: '', doctor: '' },
+        patient: { name: '', address: tenantCity, phone: '', doctor: defaultDoctorName },
         active: true
     };
     bills.push(newBill);
@@ -2614,9 +2722,9 @@ function addNewBill() {
         const bill = bills[index];
         cart = [...bill.cart];
         if (document.getElementById('patientName')) document.getElementById('patientName').value = bill.patient.name || '';
-        if (document.getElementById('patientAddress')) document.getElementById('patientAddress').value = bill.patient.address || '';
+        if (document.getElementById('patientAddress')) document.getElementById('patientAddress').value = bill.patient.address || tenantCity;
         if (document.getElementById('patientPhone')) document.getElementById('patientPhone').value = bill.patient.phone || '';
-        if (document.getElementById('doctorName')) document.getElementById('doctorName').value = bill.patient.doctor || '';
+        if (document.getElementById('doctorName')) document.getElementById('doctorName').value = bill.patient.doctor || defaultDoctorName;
         
         renderCart(); 
     }
@@ -2702,7 +2810,7 @@ function addNewBill() {
         bills = [{
             id: Date.now(),
             cart: [],
-            patient: { name: '', address: '', phone: '', doctor: '' },
+            patient: { name: '', address: tenantCity, phone: '', doctor: defaultDoctorName },
             active: true
         }];
         activeBillIndex = 0;
@@ -2717,7 +2825,7 @@ function addNewBill() {
         const isCounterMode = !document.getElementById('counterSaleBanner').classList.contains('d-none');
         document.getElementById('patientAddress').value = isCounterMode ? 'COUNTER' : tenantCity;
         document.getElementById('patientPhone').value = '';
-        document.getElementById('doctorName').value = '';
+        document.getElementById('doctorName').value = isCounterMode ? 'SELF' : defaultDoctorName;
         document.getElementById('summaryDiscount').value = '0';
         document.getElementById('summaryDiscountPerc').value = '0';
         document.getElementById('patientName').classList.remove('is-invalid');
