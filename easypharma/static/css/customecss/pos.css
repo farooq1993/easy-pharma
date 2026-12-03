@@ -447,6 +447,13 @@
 
 .pos-workspace { max-width: 1680px; margin: 0 auto; }
 .pos-workspace { padding-bottom: calc(104px + env(safe-area-inset-bottom, 0px)) !important; }
+.pos-search-row {
+    position: sticky;
+    top: 72px;
+    z-index: 997;
+    padding-block: 0.4rem;
+    background: var(--bg);
+}
 .pos-page-header {
     display: flex;
     align-items: center;
@@ -722,6 +729,7 @@
 }
 
 @media (max-width: 768px) {
+    .pos-search-row { top: calc(58px + var(--sat)); }
     .pos-checkout-dock { left: 0; }
     #content.active .pos-checkout-dock { left: 0; }
 }
