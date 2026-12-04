@@ -14,22 +14,22 @@
 
 // Report pages that get offline cached-data support
 const OFFLINE_REPORT_PATHS = [
-    '/reports/daily-sales/',
-    '/reports/stock/',
-    '/reports/profit/',
-    '/reports/schedule-h1-daily/',
-    '/reports/schedule-h1-purchase/',
-    '/reports/schedule-h/',
-    '/reports/half-yearly/',
-    '/reports/gst/',
-    '/reports/gstr1/',
-    '/reports/gstr3b/',
-    '/reports/doctor-sale/',
-    '/reports/narcotic/',
-    '/reports/product-history/',
-    '/reports/purchase-analysis/',
-    '/reports/sale-billwise-profit/',
-    '/reports/sales-return/',
+    '/daily-sales/',
+    '/stock/',
+    '/profit/',
+    '/schedule-h1-daily/',
+    '/schedule-h1-purchase/',
+    '/schedule-h/',
+    '/half-yearly-sales/',
+    '/gst/',
+    '/gstr1/',
+    '/gstr3b/',
+    '/doctor-sales/',
+    '/narcotic-drug/',
+    '/product-history/',
+    '/purchase-analysis/',
+    '/bill-wise-profit/',
+    '/sales-return/',
 ];
 
 const OfflineSync = {
@@ -341,9 +341,9 @@ const OfflineSync = {
         }
 
         const urls = [
-            '/reports/stock/',
-            '/reports/daily-sales/',
-            '/reports/schedule-h1-daily/'
+            '/stock/',
+            '/daily-sales/',
+            '/schedule-h1-daily/'
         ];
 
         try {
