@@ -14,7 +14,13 @@ from django.utils import timezone
 import json
 from easypharma.models.Items import DrugCompany, ProductTax, Products
 from easypharma.models.general_setup import GeneralSetup
-from easypharma.models.purchase_invoice import OpeningStock, OpeningStockItem
+from easypharma.models.purchase_invoice import (
+    OpeningStock,
+    OpeningStockItem,
+    PurchaseInvoice,
+    PurchaseItem,
+    Supplier,
+)
 from easypharma.models.sales import Customer, SaleInvoice, SaleItem, SalesReturn, SalesReturnItem
 from easypharma.models.doctor import DoctorModel
 from easypharma.models.print_setup import PrintSetup
@@ -22,7 +28,11 @@ from easypharma.models.stock import StockBatch, StockDiscard
 from easypharma.dashboard_cache import invalidate_dashboard_context
 from easypharma.views.reports import DailySaleReportView, _stock_report_cache_version_key
 from easypharma.views.utility import ExpiredStockView, StockMismatchView
-from easypharma.views.purchase import OpeningStockEntryView, UpdateStockBatchView
+from easypharma.views.purchase import (
+    OpeningStockEntryView,
+    PurchaseEntryView,
+    UpdateStockBatchView,
+)
 from easypharma.views.master import AIProductAutoFillAPI
 from easypharma.views.master import MasterCRUDView
 from easypharma.views.sales import (SalesReturnView, SalesReturnListView, SalesReturnDeleteView,
@@ -1167,6 +1177,114 @@ class UpdateStockBatchViewTests(TestCase):
         self.assertEqual(self.batch.mrp, Decimal('550.00'))
         self.assertEqual(self.batch.sale_price, Decimal('500.00'))
         self.assertNotEqual(cache.get(version_key), 'cached-before-edit')
+
+
+class PurchaseInvoiceEditTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username='purchase-edit-tester',
+            user_type='tenant_owner',
+            password='secret123',
+        )
+        self.tenant = Tenant.objects.create(
+            name='Purchase Edit Tenant',
+            subdomain='purchaseedit',
+            pharmacy_name='Purchase Edit Pharmacy',
+            owner=self.user,
+        )
+        self.supplier = Supplier.objects.create(
+            tenant=self.tenant,
+            name='Purchase Edit Supplier',
+            phone='1234567890',
+        )
+        self.product = Products.objects.create(
+            tenant=self.tenant,
+            product_name='Purchase Edit Medicine',
+            conversion_factor=10,
+        )
+        self.invoice = PurchaseInvoice.objects.create(
+            tenant=self.tenant,
+            user=self.user,
+            supplier=self.supplier,
+            invoice_number='PUR-EDIT-001',
+            purchase_date=timezone.localdate(),
+            payment_mode='Credit',
+        )
+        PurchaseItem.objects.create(
+            tenant=self.tenant,
+            purchase_invoice=self.invoice,
+            product=self.product,
+            batch_number='PUR-EDIT-BATCH',
+            expiry_date=timezone.localdate() + timedelta(days=365),
+            quantity=14,
+            purchase_price=Decimal('10.00'),
+            mrp=Decimal('20.00'),
+            sale_price=Decimal('18.00'),
+            total_amount=Decimal('140.00'),
+        )
+        self.batch = StockBatch.objects.create(
+            tenant=self.tenant,
+            product=self.product,
+            batch_number='PUR-EDIT-BATCH',
+            expiry_date=timezone.localdate() + timedelta(days=365),
+            purchase_price=Decimal('10.00'),
+            mrp=Decimal('20.00'),
+            initial_quantity=140,
+            current_quantity=0,
+        )
+
+    def post_edit(self, items):
+        request = RequestFactory().post(
+            f'/purchase/edit/{self.invoice.id}/',
+            data=json.dumps({
+                'purchase_date': timezone.localdate().isoformat(),
+                'invoice_number': self.invoice.invoice_number,
+                'sub_total': '0',
+                'tax_amount': '0',
+                'total_amount': '0',
+                'payment_mode': 'Credit',
+                'items': items,
+            }),
+            content_type='application/json',
+        )
+        request.user = self.user
+        request.tenant = self.tenant
+        return PurchaseEntryView().post(request, invoice_id=self.invoice.id)
+
+    def assert_edit_succeeded_without_negative_stock(self, response):
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertTrue(json.loads(response.content)['success'])
+        self.batch.refresh_from_db()
+        self.assertGreaterEqual(self.batch.current_quantity, 0)
+        self.assertGreaterEqual(self.batch.initial_quantity, 0)
+
+    def test_removing_sold_invoice_item_is_saved_without_negative_stock(self):
+        response = self.post_edit([])
+
+        self.assert_edit_succeeded_without_negative_stock(response)
+        self.assertEqual(self.batch.current_quantity, 0)
+        self.assertEqual(self.batch.initial_quantity, 0)
+        self.assertEqual(self.invoice.items.count(), 0)
+
+    def test_reducing_sold_invoice_item_is_saved_without_negative_stock(self):
+        response = self.post_edit([{
+            'product_id': self.product.id,
+            'batch_number': self.batch.batch_number,
+            'expiry_date': (timezone.localdate() + timedelta(days=365)).strftime('%Y-%m'),
+            'quantity': 1,
+            'free_quantity': 0,
+            'purchase_price': '10.00',
+            'mrp': '20.00',
+            'sale_price': '18.00',
+            'tax_percentage': 0,
+            'discount_percentage': 0,
+            'total': '10.00',
+        }])
+
+        self.assert_edit_succeeded_without_negative_stock(response)
+        self.assertEqual(self.batch.current_quantity, 0)
+        self.assertEqual(self.batch.initial_quantity, 10)
+        self.assertEqual(self.invoice.items.get().quantity, 1)
 
 
 class DrugCompanyDeletionTests(TestCase):

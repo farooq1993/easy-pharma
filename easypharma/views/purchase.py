@@ -33,6 +33,22 @@ logger = logging.getLogger('easypharma.purchase')
 from easypharma.utility.purchase_import import process_csv_file
 
 
+def _apply_purchase_stock_delta(batch, delta):
+    current_quantity = batch.current_quantity + delta
+    initial_quantity = batch.initial_quantity + delta
+    if current_quantity < 0 or initial_quantity < 0:
+        logger.warning(
+            "Purchase edit stock adjustment floored at zero "
+            "(tenant=%s, product=%s, batch=%s, delta=%s)",
+            batch.tenant_id,
+            batch.product_id,
+            batch.batch_number,
+            delta,
+        )
+    batch.current_quantity = max(0, current_quantity)
+    batch.initial_quantity = max(0, initial_quantity)
+
+
 @method_decorator(ensure_csrf_cookie, name='dispatch')
 class PurchaseEntryView(LoginRequiredMixin,View):
     template_name = 'purchase/entry.html'
@@ -133,35 +149,6 @@ class PurchaseEntryView(LoginRequiredMixin,View):
                         key = (old_item.product.id, old_item.batch_number)
                         units = (old_item.quantity + old_item.free_quantity) * old_item.product.conversion_factor
                         old_batch_units[key] = old_batch_units.get(key, 0) + units
-
-                    # Validation: Check if any item has been removed or had its quantity reduced when there are sales
-                    for old_item in invoice.items.all():
-                        batch = StockBatch.objects.filter(
-                            tenant=request.tenant, 
-                            product=old_item.product, 
-                            batch_number=old_item.batch_number
-                        ).first()
-                        if batch and batch.current_quantity < batch.initial_quantity:
-                            new_item = None
-                            for it in data['items']:
-                                if int(it['product_id']) == old_item.product.id and it['batch_number'] == old_item.batch_number:
-                                    new_item = it
-                                    break
-                            
-                            if not new_item:
-                                return JsonResponse({
-                                    'error': f"Cannot remove item '{old_item.product.product_name}' (Batch {old_item.batch_number}) because some quantity has already been sold."
-                                }, status=400)
-                            
-                            old_total_units = (old_item.quantity + old_item.free_quantity) * old_item.product.conversion_factor
-                            new_qty = int(new_item['quantity'])
-                            new_free = int(new_item.get('free_quantity', 0))
-                            new_total_units = (new_qty + new_free) * old_item.product.conversion_factor
-                            
-                            if new_total_units < old_total_units:
-                                return JsonResponse({
-                                    'error': f"Cannot reduce quantity of '{old_item.product.product_name}' (Batch {old_item.batch_number}) because some quantity has already been sold."
-                                }, status=400)
 
                     invoice.items.all().delete()
                 else:
@@ -286,8 +273,7 @@ class PurchaseEntryView(LoginRequiredMixin,View):
                         }
                     )
                     if not created:
-                        batch.current_quantity += net_delta
-                        batch.initial_quantity += net_delta
+                        _apply_purchase_stock_delta(batch, net_delta)
                         batch.purchase_price = item['purchase_price']
                         batch.mrp = item['mrp']
                         batch.sale_price = item['sale_price']
@@ -298,8 +284,7 @@ class PurchaseEntryView(LoginRequiredMixin,View):
                 for (prod_id, b_num), prev_units in old_batch_units.items():
                     batch = StockBatch.objects.filter(tenant=request.tenant, product_id=prod_id, batch_number=b_num).first()
                     if batch:
-                        batch.current_quantity -= prev_units
-                        batch.initial_quantity -= prev_units
+                        _apply_purchase_stock_delta(batch, -prev_units)
                         batch.save()
                 
                 from easypharma.models.accounting import SupplierLedger, ExpiryReturn
