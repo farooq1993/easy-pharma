@@ -141,11 +141,12 @@ class PurchaseEntryView(LoginRequiredMixin,View):
             invoice_id = invoice_id or data.get('id') or data.get('invoice_id')
             with transaction.atomic():
                 old_batch_units = {}
+                stock_batches_to_update = {}
                 if invoice_id:
                     invoice = PurchaseInvoice.objects.get(id=invoice_id, tenant=request.tenant)
                     
                     # Store previous batch units per (product_id, batch_number)
-                    for old_item in invoice.items.all():
+                    for old_item in invoice.items.select_related('product').all():
                         key = (old_item.product.id, old_item.batch_number)
                         units = (old_item.quantity + old_item.free_quantity) * old_item.product.conversion_factor
                         old_batch_units[key] = old_batch_units.get(key, 0) + units
@@ -203,6 +204,13 @@ class PurchaseEntryView(LoginRequiredMixin,View):
                 invoice.payment_mode = data.get('payment_mode', 'Cash')
                 invoice.total_amount = data['total_amount']
 
+                applied_returns = data.get('applied_returns', [])
+                total_credit_applied = sum(float(r['amount']) for r in applied_returns)
+                if invoice.payment_mode == 'Cash':
+                    invoice.paid_amount = invoice.total_amount
+                else:
+                    invoice.paid_amount += total_credit_applied
+
                  # ── Generate voucher number (new invoices only) ───────────────
                 if not invoice_id or not invoice.voucher_number:
                     invoice.voucher_number = PurchaseInvoice.generate_voucher_number(
@@ -212,27 +220,50 @@ class PurchaseEntryView(LoginRequiredMixin,View):
 
                 invoice.save()
 
+                product_ids = set()
+                for item in data['items']:
+                    try:
+                        if item.get('product_id'):
+                            product_ids.add(int(item['product_id']))
+                    except (ValueError, TypeError):
+                        pass
+                products_by_id = Products.objects.filter(
+                    id__in=product_ids,
+                    tenant=request.tenant,
+                ).in_bulk()
+                products_by_name = {}
+                purchase_items = []
+
                 for item in data['items']:
                     prod_id = item.get('product_id')
                     product = None
                     if prod_id:
                         try:
-                            product = Products.objects.filter(id=int(prod_id), tenant=request.tenant).first()
+                            product = products_by_id.get(int(prod_id))
                         except (ValueError, TypeError):
                             product = None
                     if not product and item.get('name'):
-                        product = Products.objects.filter(product_name__iexact=str(item['name']).strip(), tenant=request.tenant).first()
+                        product_name = str(item['name']).strip()
+                        product = products_by_name.get(product_name.casefold())
+                        if not product:
+                            product = Products.objects.filter(
+                                product_name__iexact=product_name,
+                                tenant=request.tenant,
+                            ).first()
+                            if product:
+                                products_by_name[product_name.casefold()] = product
                     if not product and item.get('name'):
                         # Auto-create product for offline-entered items so sync never crashes
                         default_type = ProductType.objects.filter(Q(tenant=request.tenant) | Q(tenant__isnull=True)).first()
                         conv_factor = int(item.get('conversion_factor') or 1)
                         product = Products.objects.create(
                             tenant=request.tenant,
-                            product_name=str(item['name']).strip(),
+                            product_name=product_name,
                             product_packing=str(item.get('packing', '1')),
                             product_type=default_type,
                             conversion_factor=conv_factor
                         )
+                        products_by_name[product_name.casefold()] = product
                     if not product:
                         raise Products.DoesNotExist(f"Product '{item.get('name') or prod_id}' not found.")
                     total_units = (int(item['quantity']) + int(item.get('free_quantity', 0))) * product.conversion_factor
@@ -242,7 +273,7 @@ class PurchaseEntryView(LoginRequiredMixin,View):
                     net_delta = total_units - prev_units
 
                     # Create PurchaseItem record
-                    PurchaseItem.objects.create(
+                    purchase_items.append(PurchaseItem(
                         tenant=request.tenant,
                         purchase_invoice=invoice,
                         product=product,
@@ -256,7 +287,7 @@ class PurchaseEntryView(LoginRequiredMixin,View):
                         tax_percentage=item.get('tax_percentage', 0),
                         discount_percentage=item.get('discount_percentage', 0),
                         total_amount=item['total']
-                    )
+                    ))
 
                     # Update StockBatch with net_delta difference
                     batch, created = StockBatch.objects.get_or_create(
@@ -278,29 +309,52 @@ class PurchaseEntryView(LoginRequiredMixin,View):
                         batch.mrp = item['mrp']
                         batch.sale_price = item['sale_price']
                         batch.expiry_date = item['expiry_date'] if '-' in item['expiry_date'] and len(item['expiry_date']) > 7 else item['expiry_date'] + "-01"
-                        batch.save()
+                        batch.updated_at = timezone.now()
+                        stock_batches_to_update[batch.pk] = batch
+
+                if purchase_items:
+                    PurchaseItem.objects.bulk_create(purchase_items)
 
                 # Revert stock for any batches completely removed from the invoice
+                if old_batch_units:
+                    old_product_ids = {product_id for product_id, _ in old_batch_units}
+                    old_batch_numbers = {batch_number for _, batch_number in old_batch_units}
+                    old_batches = {
+                        (batch.product_id, batch.batch_number): batch
+                        for batch in StockBatch.objects.select_for_update().filter(
+                            tenant=request.tenant,
+                            product_id__in=old_product_ids,
+                            batch_number__in=old_batch_numbers,
+                        )
+                    }
+                else:
+                    old_batches = {}
+
                 for (prod_id, b_num), prev_units in old_batch_units.items():
-                    batch = StockBatch.objects.filter(tenant=request.tenant, product_id=prod_id, batch_number=b_num).first()
+                    batch = old_batches.get((prod_id, b_num))
                     if batch:
                         _apply_purchase_stock_delta(batch, -prev_units)
-                        batch.save()
+                        batch.updated_at = timezone.now()
+                        stock_batches_to_update[batch.pk] = batch
+
+                if stock_batches_to_update:
+                    StockBatch.objects.bulk_update(
+                        stock_batches_to_update.values(),
+                        [
+                            'current_quantity',
+                            'initial_quantity',
+                            'purchase_price',
+                            'mrp',
+                            'sale_price',
+                            'expiry_date',
+                            'updated_at',
+                        ],
+                    )
                 
                 from easypharma.models.accounting import SupplierLedger, ExpiryReturn
                 
-                applied_returns = data.get('applied_returns', [])
-                total_credit_applied = sum(float(r['amount']) for r in applied_returns)
-
                 if invoice_id:
                     SupplierLedger.objects.filter(tenant=request.tenant, reference_number=invoice.invoice_number, transaction_type='Purchase').delete()
-                    
-                    
-                if invoice.payment_mode == 'Cash':
-                    invoice.paid_amount = invoice.total_amount
-                else:
-                    invoice.paid_amount = invoice.paid_amount + total_credit_applied
-                invoice.save()
 
                 for ret in applied_returns:
                     try:
@@ -330,12 +384,10 @@ class PurchaseEntryView(LoginRequiredMixin,View):
                 )
                 # ── Invalidate caches after successful purchase save ──
                 try:
-                    from easypharma.views.reports import invalidate_stock_cache
                     from easypharma.views.sales import invalidate_pos_cache
-                    invalidate_stock_cache(request.tenant.id)
                     invalidate_pos_cache(request.tenant.id)
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.warning('Purchase saved but POS cache invalidation failed: %s', e)
 
                 return JsonResponse({
                     'success': True,
