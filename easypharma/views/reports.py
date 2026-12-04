@@ -937,6 +937,8 @@ def _daily_sale_cache_key(tenant_id, date_str, schedule, user_id='all'):
 def invalidate_stock_cache(tenant_id):
     """Call after any purchase is saved or stock is modified."""
     cache.set(_stock_report_cache_version_key(tenant_id), uuid.uuid4().hex, timeout=None)
+    from easypharma.dashboard_cache import invalidate_dashboard_context
+    invalidate_dashboard_context(tenant_id)
 
 
 def invalidate_daily_sale_cache(tenant_id, date_str=None):

@@ -19,6 +19,7 @@ from easypharma.models.sales import Customer, SaleInvoice, SaleItem, SalesReturn
 from easypharma.models.doctor import DoctorModel
 from easypharma.models.print_setup import PrintSetup
 from easypharma.models.stock import StockBatch, StockDiscard
+from easypharma.dashboard_cache import invalidate_dashboard_context
 from easypharma.views.reports import DailySaleReportView, _stock_report_cache_version_key
 from easypharma.views.utility import ExpiredStockView, StockMismatchView
 from easypharma.views.purchase import OpeningStockEntryView, UpdateStockBatchView
@@ -30,6 +31,43 @@ from easypharma.views.sales import (SalesReturnView, SalesReturnListView, SalesR
                                    PrintInvoiceView, calculate_sale_summary)
 from easypharma.middleware import RequestLoggingMiddleware
 from tenants.models import Tenant
+
+
+class DashboardCacheInvalidationTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username='dashboard-cache-owner',
+            user_type='tenant_owner',
+            password='secret123',
+        )
+        self.tenant = Tenant.objects.create(
+            name='Dashboard Cache Tenant',
+            subdomain='dashboard-cache',
+            pharmacy_name='Dashboard Cache Pharmacy',
+            owner=self.user,
+        )
+
+    def test_saving_sale_invalidates_cached_dashboard_after_commit(self):
+        cache_key = f'dashboard_dynamic_context_v11:{self.tenant.id}:today'
+        cache.set(cache_key, {'period_revenue': 0}, 60)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            SaleInvoice.objects.create(
+                tenant=self.tenant,
+                invoice_number='DASH-0001',
+                user=self.user,
+                total_amount=Decimal('250.00'),
+            )
+
+        self.assertIsNone(cache.get(cache_key))
+
+    def test_dashboard_cache_invalidation_clears_all_periods_for_tenant(self):
+        cache_key = f'dashboard_dynamic_context_v11:{self.tenant.id}:month'
+        cache.set(cache_key, {'period_revenue': 0}, 60)
+
+        invalidate_dashboard_context(self.tenant.id)
+
+        self.assertIsNone(cache.get(cache_key))
 
 
 class DailySaleReportViewTests(TestCase):
