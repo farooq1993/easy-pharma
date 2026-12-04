@@ -678,15 +678,10 @@
         }
 
         if (e.key === 'Enter' && document.activeElement === searchInput &&
-            searchSelectedIndex > -1 && !resultsDiv.classList.contains('d-none')) {
+            !resultsDiv.classList.contains('d-none') && results.length > 0) {
             e.preventDefault();
-            const selectedResult = results[searchSelectedIndex];
-            if (selectedResult?.classList.contains('batch-toggle-btn')) {
-                selectedResult.click();
-            } else {
-                const addButton = selectedResult?.querySelector('.add-btn');
-                if (addButton) addButton.click();
-            }
+            const selectedIndex = searchSelectedIndex >= 0 ? searchSelectedIndex : 0;
+            results[selectedIndex]?.click();
         }
 
         if (e.key === 'F12') { e.preventDefault(); completeOrder(); }
@@ -913,10 +908,10 @@
         const results = getSearchNavigationItems();
         results.forEach((el, idx) => {
             const selected = idx === searchSelectedIndex;
-            const isBatch = el.classList.contains('batch-item');
-            el.classList.toggle('selected-batch', selected && isBatch);
-            el.classList.toggle('selected-search-action', selected && !isBatch);
-            if (isBatch) el.setAttribute('aria-selected', String(selected));
+            el.classList.toggle('selected-search-action', selected);
+            el.setAttribute('aria-selected', String(selected));
+            const selectedLabel = el.querySelector('.product-selected-label');
+            if (selectedLabel) selectedLabel.classList.toggle('d-none', !selected);
             if (selected) el.scrollIntoView({ block: 'nearest' });
         });
     }
@@ -929,12 +924,11 @@
         resultsDiv.classList.add('d-none');
         searchInput.setAttribute('aria-expanded', 'false');
         searchSelectedIndex = -1;
+        updateSearchSelection();
     }
 
     function getSearchNavigationItems() {
-        return resultsDiv.querySelectorAll(
-            '.batch-item:not(.d-none):not(.batch-expired), .batch-toggle-btn'
-        );
+        return resultsDiv.querySelectorAll('.product-search-result:not(.out-of-stock)');
     }
 
     let _posSearchCache = {};           // query → API data
@@ -1238,9 +1232,7 @@
         try {
             resultsDiv.innerHTML = '';
             searchSelectedIndex = -1;
-            let batchIndex = 0;
 
-            // Safe data extraction - cap at max 30 to keep tablet/mobile DOM fast & responsive
             const rawProducts = data?.results || data?.products || data || [];
             const products = Array.isArray(rawProducts) ? rawProducts.slice(0, 30) : [];
 
@@ -1281,7 +1273,6 @@
                     : '';
 
                 if (isOutOfStock) {
-                    // Out of stock — show greyed card with substitute button
                     const safeNameForSub = prodName.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
                     productGroup.innerHTML = `
                         <div class="d-flex justify-content-between align-items-start">
@@ -1300,98 +1291,64 @@
                                 </button>` : '<small class="text-muted" style="font-size:9px;">No content linked</small>'}
                             </div>
                         </div>`;
+                    productGroup.classList.add('out-of-stock');
                     resultsDiv.appendChild(productGroup);
-                    return; // no batches to render
+                    return;
                 }
 
-                let batchesHtml = '';
-                batches.forEach((b, batchPosition) => {
-                    const price = Number(b.price || b.sale_price || b.mrp || 0);
-                    const batchNo = b.batch_no || b.batch_number || '—';
-                    const batchNoDisplay = formatBatchNumber(batchNo);
-                    const batchId = b.batch_id || b.id || 0;
-                    const expiry = b.expiry || b.expiry_date || '—';
-                    const stock = Number(b.stock !== undefined ? b.stock : (b.current_quantity !== undefined ? b.current_quantity : 0));
-                    const expired = isExpired(expiry);
-
-                    const borderClass = expired ? 'border-danger' : 'border-primary';
-                    const bgClass = expired ? 'bg-danger-soft' : 'bg-light';
-                    
-                    const itemData = JSON.stringify({
-                        id: product.id,
-                        batch_id: batchId,
-                        name: prodName,
-                        batch_no: batchNo,
-                        expiry: expiry,
-                        price: price,
-                        tax_rate: prodTax,
-                        stock: stock,
-                        schedule: prodSchedule
-                    }).replace(/'/g, '&#39;');
-
-                    const btnHtml = expired
-                        ? `<button type="button" class="btn btn-danger btn-sm ms-3 px-3 rounded-pill fw-bold" onclick="alert('Item is EXPIRED and CANNOT be sold!')"><i class="fas fa-ban me-1"></i>Expired</button>`
-                        : `<button type="button" class="btn btn-primary btn-sm ms-3 px-3 rounded-pill fw-bold add-btn" 
-                            onclick='addToCart(${itemData})'>+ ADD</button>`;
-                    const collapsedClass = batchPosition >= 2 ? 'd-none' : '';
-
-                    batchesHtml += `
-                    <div class="d-flex justify-content-between align-items-center mt-2 p-3 rounded ${bgClass} border-start border-4 ${borderClass} batch-item ${expired ? 'batch-expired' : ''} ${collapsedClass}" data-batch-index="${batchIndex++}" aria-selected="false" ${expired ? 'style="background-color: rgba(220, 53, 69, 0.08) !important; border-color: #dc3545 !important;"' : ''}>
-                        <div class="d-flex align-items-center flex-grow-1" style="min-width: 0;">
-                            <!-- Price & Batch -->
-                            <div class="d-flex flex-column justify-content-center" style="min-width: 140px;">
-                                <div class="fw-extrabold text-primary fs-5" style="font-family: 'JetBrains Mono', monospace; font-weight: 800;">₹${price.toFixed(2)}</div>
-                                <div class="mt-1">
-                                    <span class="badge ${expired ? 'bg-danger text-white' : 'bg-white text-dark'} border px-2 py-1 batch-number-value" style="font-size: 0.78rem; font-family: 'JetBrains Mono', monospace;">B: ${batchNoDisplay}</span>
-                                </div>
-                            </div>
-                            
-                            <!-- Expiry Date (Centered & Large) -->
-                            <div class="flex-grow-1 px-3 d-flex align-items-center">
-                                <span class="${expired ? 'text-danger fw-bold' : 'text-dark fw-semibold'}" style="font-size: 0.9rem;">
-                                    <i class="far fa-clock me-1 text-muted"></i>Exp: <strong style="font-size: 0.95rem; font-family: 'JetBrains Mono', monospace;">${expiry}</strong>
-                                    ${expired ? ' <span class="badge bg-danger text-white ms-1">EXPIRED</span>' : ''}
-                                </span>
-                            </div>
-                            
-                            <!-- Stock Qty Badge -->
-                            <div class="px-2">
-                                <span class="badge ${expired ? 'bg-danger' : (stock <= 0 ? 'bg-secondary' : (stock <= 5 ? 'bg-warning text-dark' : 'bg-success'))} text-white px-3 py-2 fw-bold" style="font-size: 0.88rem; font-family: 'JetBrains Mono', monospace;">
-                                    ${expired ? 'Expired' : stock + ' left'}
-                                </span>
-                            </div>
-                        </div>
-                        <div class="ps-2">
-                            ${btnHtml}
-                        </div>
-                    </div>`;
-                });
-
                 const safeNameForSub = prodName.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-                const hiddenBatchCount = Math.max(0, batches.length - 2);
-                const batchToggle = hiddenBatchCount > 0
-                    ? `<button type="button" class="btn btn-link batch-toggle-btn px-1 pt-2" aria-expanded="false" data-hidden-count="${hiddenBatchCount}"><i class="fas fa-chevron-down me-1"></i>Show ${hiddenBatchCount} more batch${hiddenBatchCount === 1 ? '' : 'es'}</button>`
-                    : '';
+                const availableBatchCount = batches.filter(batch => {
+                    const stock = Number(batch.stock !== undefined ? batch.stock : batch.current_quantity) || 0;
+                    return stock > 0 && !isExpired(batch.expiry || batch.expiry_date);
+                }).length;
+                const previewBatch = batches.find(batch => {
+                    const stock = Number(batch.stock !== undefined ? batch.stock : batch.current_quantity) || 0;
+                    return stock > 0 && !isExpired(batch.expiry || batch.expiry_date);
+                }) || batches[0];
+                const previewMrp = Number(previewBatch?.mrp_pack || previewBatch?.mrp) || 0;
+                const previewExpiry = previewBatch?.expiry || previewBatch?.expiry_date || '—';
                 productGroup.innerHTML = `
                     <div class="d-flex justify-content-between align-items-start mb-1">
-                        <div>
+                        <div class="flex-grow-1 pe-2">
                             <div class="fw-bold text-dark h6 mb-0">${prodName}</div>
                             <div class="mt-1">${contentBadge}${companyBadge}</div>
                             <div class="text-muted x-small mt-1">Packing: ${prodPacking} | Factor: ${prodFactor}</div>
                         </div>
                         <div class="d-flex flex-column align-items-end gap-1">
                             <span class="badge bg-info-soft text-info x-small">${batches.length} Batch(es)</span>
+                            <span class="product-selected-label badge bg-primary d-none"><i class="fas fa-check me-1"></i>Selected</span>
                             <div class="d-flex gap-1 mt-1">
                                 ${prodContent ? `<button class="btn btn-outline-secondary btn-sm rounded-pill x-small px-2" onclick="openSubstitutes(${product.id}, '${safeNameForSub}')"><i class="fas fa-exchange-alt me-1"></i>Alt</button>` : ''}
                                 <button class="btn btn-outline-primary btn-sm rounded-pill x-small px-2" onclick="openProductHistoryInline(${product.id}, '${safeNameForSub}')"><i class="fas fa-history me-1"></i>History</button>
                             </div>
                         </div>
                     </div>
-                    <div class="batch-list">${batchesHtml}</div>
-                    ${batchToggle}
+                    <div class="d-flex flex-wrap align-items-center gap-2 mt-2 small">
+                        <span class="text-muted">Earliest in-stock batch:</span>
+                        <span class="badge bg-success-subtle text-success border border-success-subtle">MRP ₹${previewMrp.toFixed(2)}</span>
+                        <span class="badge bg-light text-secondary border"><i class="far fa-clock me-1"></i>Exp: ${previewExpiry}</span>
+                        <span class="text-muted">${availableBatchCount} in-stock batch${availableBatchCount === 1 ? '' : 'es'}</span>
+                    </div>
                 `;
+                const productData = compactProduct({
+                    ...product,
+                    name: prodName,
+                    packing: prodPacking,
+                    content: prodContent,
+                    company: prodCompany,
+                    tax_rate: prodTax,
+                    schedule: prodSchedule
+                });
+                const selectBatch = () => openBatchSelection(productData);
+                productGroup.setAttribute('role', 'option');
+                productGroup.setAttribute('aria-selected', 'false');
+                productGroup.tabIndex = -1;
+                productGroup.addEventListener('click', event => {
+                    if (!event.target.closest('button')) selectBatch();
+                });
                 resultsDiv.appendChild(productGroup);
             });
+            updateSearchSelection();
             resultsDiv.classList.remove('d-none');
             searchInput.setAttribute('aria-expanded', 'true');
         } catch (renderErr) {
@@ -1399,34 +1356,129 @@
         }
     }
 
-    resultsDiv.addEventListener('click', (event) => {
-        const toggleButton = event.target.closest('.batch-toggle-btn');
-        if (!toggleButton) return;
+    const batchSelectModalEl = document.getElementById('batchSelectModal');
+    let pendingBatchSelection = null;
 
-        const productGroup = toggleButton.closest('.product-search-result');
-        const batches = productGroup?.querySelectorAll('.batch-item') || [];
-        const isExpanded = toggleButton.getAttribute('aria-expanded') === 'true';
-        batches.forEach((batch, index) => {
-            if (index >= 2) batch.classList.toggle('d-none', isExpanded);
+    function openBatchSelection(product) {
+        const selectedProduct = compactProduct(product);
+        const batchList = document.getElementById('batchSelectList');
+        const emptyState = document.getElementById('batchSelectEmpty');
+        const modal = bootstrap.Modal.getOrCreateInstance(batchSelectModalEl);
+
+        pendingBatchSelection = null;
+        closeSearchResults();
+        document.getElementById('batchSelectModalTitle').textContent = selectedProduct.name || 'Select batch';
+        document.getElementById('batchSelectModalSubtitle').textContent = [
+            selectedProduct.company,
+            selectedProduct.packing,
+            `${selectedProduct.batches.length} batch${selectedProduct.batches.length === 1 ? '' : 'es'}`
+        ].filter(Boolean).join(' · ');
+        batchList.replaceChildren();
+        emptyState.classList.toggle('d-none', selectedProduct.batches.length > 0);
+
+        selectedProduct.batches.forEach(batch => {
+            const batchNumber = batch.batch_no || '—';
+            const expiry = batch.expiry || '—';
+            const stock = Number(batch.stock) || 0;
+            const price = Number(batch.price) || 0;
+            const expired = isExpired(expiry);
+            const unavailable = expired || stock <= 0;
+            const option = document.createElement('button');
+            option.type = 'button';
+            option.className = `batch-choice-option ${expired ? 'is-expired' : 'is-available'}`;
+            option.disabled = unavailable;
+
+            const row = document.createElement('span');
+            row.className = 'row align-items-center g-2';
+
+            const batchDetails = document.createElement('span');
+            batchDetails.className = 'col-md-4';
+            const batchLabel = document.createElement('span');
+            batchLabel.className = 'd-block fw-bold text-dark';
+            batchLabel.textContent = `Batch ${formatBatchNumber(batchNumber)}`;
+            const expiryLabel = document.createElement('span');
+            expiryLabel.className = `d-block small ${expired ? 'text-danger fw-semibold' : 'text-muted'}`;
+            expiryLabel.textContent = `Expiry: ${expiry}${expired ? ' · Expired' : ''}`;
+            batchDetails.append(batchLabel, expiryLabel);
+
+            const priceDetails = document.createElement('span');
+            priceDetails.className = 'col-md-3';
+            const priceLabel = document.createElement('span');
+            priceLabel.className = 'd-block fw-bold text-success';
+            priceLabel.textContent = `₹${price.toFixed(2)}`;
+            const priceCaption = document.createElement('span');
+            priceCaption.className = 'd-block small text-muted';
+            priceCaption.textContent = 'Unit price';
+            priceDetails.append(priceLabel, priceCaption);
+
+            const stockDetails = document.createElement('span');
+            stockDetails.className = 'col-md-3';
+            const stockLabel = document.createElement('span');
+            stockLabel.className = `badge ${unavailable ? 'bg-secondary' : stock <= 5 ? 'bg-warning text-dark' : 'bg-success'}`;
+            stockLabel.textContent = `${stock} in stock`;
+            stockDetails.append(stockLabel);
+
+            const actionDetails = document.createElement('span');
+            actionDetails.className = 'col-md-2 text-md-end';
+            const actionLabel = document.createElement('span');
+            actionLabel.className = `small fw-semibold ${unavailable ? 'text-muted' : 'text-success'}`;
+            actionLabel.textContent = expired ? 'Expired' : stock <= 0 ? 'Out of stock' : 'Select';
+            actionDetails.append(actionLabel);
+
+            row.append(batchDetails, priceDetails, stockDetails, actionDetails);
+            option.appendChild(row);
+            option.setAttribute('aria-label', `${batchNumber}, expiry ${expiry}, ${stock} in stock, ${expired ? 'expired' : unavailable ? 'out of stock' : 'select batch'}`);
+            option.addEventListener('click', () => {
+                pendingBatchSelection = {
+                    id: selectedProduct.id,
+                    batch_id: batch.batch_id,
+                    name: selectedProduct.name,
+                    batch_no: batch.batch_no,
+                    expiry: batch.expiry,
+                    price: batch.price,
+                    tax_rate: selectedProduct.tax_rate,
+                    stock: batch.stock,
+                    schedule: selectedProduct.schedule
+                };
+                modal.hide();
+            });
+            batchList.appendChild(option);
         });
 
-        const expanded = !isExpanded;
-        const hiddenCount = Number(toggleButton.dataset.hiddenCount) || 0;
-        toggleButton.setAttribute('aria-expanded', String(expanded));
-        toggleButton.innerHTML = expanded
-            ? '<i class="fas fa-chevron-up me-1"></i>Show fewer batches'
-            : `<i class="fas fa-chevron-down me-1"></i>Show ${hiddenCount} more batch${hiddenCount === 1 ? '' : 'es'}`;
-        if (expanded) {
-            const firstRevealedBatch = Array.from(productGroup.querySelectorAll('.batch-item'))
-                .slice(2)
-                .find(batch => !batch.classList.contains('batch-expired'));
-            searchSelectedIndex = firstRevealedBatch
-                ? Array.from(getSearchNavigationItems()).indexOf(firstRevealedBatch)
-                : -1;
-        } else {
-            searchSelectedIndex = -1;
+        batchSelectModalEl.addEventListener('shown.bs.modal', () => {
+            const firstAvailable = batchList.querySelector('.batch-choice-option:not(:disabled)');
+            (firstAvailable || batchSelectModalEl.querySelector('[data-bs-dismiss="modal"]')).focus();
+        }, { once: true });
+        modal.show();
+    }
+
+    batchSelectModalEl.addEventListener('hidden.bs.modal', () => {
+        const selectedBatch = pendingBatchSelection;
+        pendingBatchSelection = null;
+        if (selectedBatch) {
+            addToCart(selectedBatch);
+            return;
         }
-        updateSearchSelection();
+
+        if (searchInput.value.trim()) {
+            resultsDiv.classList.remove('d-none');
+            searchInput.setAttribute('aria-expanded', 'true');
+            searchInput.focus();
+        }
+    });
+
+    batchSelectModalEl.addEventListener('keydown', event => {
+        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+        const options = Array.from(batchSelectModalEl.querySelectorAll('.batch-choice-option:not(:disabled)'));
+        if (!options.length) return;
+
+        event.preventDefault();
+        const currentIndex = options.indexOf(document.activeElement);
+        const direction = event.key === 'ArrowDown' ? 1 : -1;
+        const nextIndex = currentIndex < 0
+            ? (direction > 0 ? 0 : options.length - 1)
+            : (currentIndex + direction + options.length) % options.length;
+        options[nextIndex].focus();
     });
 
     let _currentSearchSeq = 0;

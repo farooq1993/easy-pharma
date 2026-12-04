@@ -1,10 +1,11 @@
+import logging
 from decimal import Decimal, ROUND_HALF_UP
 from django.views import View
 from django.utils import timezone
 from django.shortcuts import render, redirect, get_object_or_404
 from django.http import JsonResponse
 from django.contrib import messages
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.db.models import F, Q, Sum, Count, Window
 from django.db.models.functions import RowNumber
@@ -22,6 +23,8 @@ from urllib.parse import quote_plus
 
 from easypharma.models.Items import Products, ProductTax
 from easypharma.models.doctor import DoctorModel #DoctorModel
+
+logger = logging.getLogger(__name__)
 
 # ── POS cache helpers ──────────────────────────────────────────
 POS_CACHE_TIMEOUT = 180  # 3 minutes
@@ -323,6 +326,10 @@ class POSView(LoginRequiredMixin,View):
             
             with transaction.atomic():
                 invoice_id = data.get('invoice_id')
+
+                if not invoice_id:
+                    from tenants.models import Tenant
+                    Tenant.objects.select_for_update().get(pk=tenant_id)
                 
                 # Get sale_type configuration
                 setup = GeneralSetup.objects.filter(tenant=request.tenant).first()
@@ -367,7 +374,7 @@ class POSView(LoginRequiredMixin,View):
                     CustomerLedger.objects.filter(tenant=request.tenant, reference_number=invoice.invoice_number).delete()
                     invoice_no = invoice.invoice_number
                 else:
-                    invoice_no = data.get('invoice_number') or generate_fy_invoice_number(request.tenant, invoice_date=bill_date)
+                    invoice_no = generate_fy_invoice_number(request.tenant, invoice_date=bill_date)
                     invoice = SaleInvoice(
                         tenant=request.tenant,
                         user=request.user,
@@ -406,7 +413,7 @@ class POSView(LoginRequiredMixin,View):
                     invoice.paid_amount = data['total_amount']
                 else:
                     invoice.paid_amount = 0.00
-                if data.get('invoice_number'):
+                if invoice_id and data.get('invoice_number'):
                     invoice.invoice_number = data['invoice_number']
                 if bill_date:
                     local_time = timezone.localtime(timezone.now()).time()
@@ -584,6 +591,12 @@ class POSView(LoginRequiredMixin,View):
                     'invoice_number': invoice.invoice_number,
                     'next_invoice_number': next_inv
                 })
+        except IntegrityError:
+            logger.exception('POS sale failed due to a database integrity conflict for tenant=%s', tenant_id)
+            return JsonResponse({
+                'success': False,
+                'error': 'This bill could not be saved because its number conflicts with another sale. Please retry.',
+            }, status=409)
         except Exception as e:
             return JsonResponse({'success': False, 'error': str(e)})
 

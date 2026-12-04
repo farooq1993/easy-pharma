@@ -2,7 +2,7 @@
 {% load static %}
 
 {% block content %}
-<link rel="stylesheet" href="{% static 'css/customecss/pos.css' %}?v=2.7.2">
+<link rel="stylesheet" href="{% static 'css/customecss/pos.css' %}?v=2.7.6">
 
 <div class="py-2 pos-workspace">
     <div class="pos-page-header">
@@ -41,10 +41,10 @@
                     aria-expanded="false" aria-autocomplete="list" autocomplete="off">
                 <i class="fas fa-search position-absolute top-50 start-0 translate-middle-y ms-4" style="color: var(--brand);"></i>
                 <span class="pos-search-shortcut position-absolute top-50 end-0 translate-middle-y me-4 text-muted x-small fw-bold d-none d-md-inline-flex align-items-center gap-1">
-                    <kbd>↑</kbd><kbd>↓</kbd> select <kbd>Enter</kbd> add
+                    <kbd>↑</kbd><kbd>↓</kbd> choose <kbd>Enter</kbd> batch
                 </span>
                 <div id="searchResults" class="list-group position-absolute w-100 d-none"
-                    aria-label="Medicine search results"></div>
+                    role="listbox" aria-label="Medicine search results"></div>
             </div>
         </div>
     </div>
@@ -96,8 +96,8 @@
                             <p class="text-muted small mb-3">Search by medicine name, salt, or manufacturer. Choose the correct batch and quantity.</p>
                             <div class="pos-empty-shortcuts">
                                 <span><kbd>/</kbd> Search</span>
-                                <span><kbd>↑</kbd><kbd>↓</kbd> Select batch</span>
-                                <span><kbd>Enter</kbd> Add</span>
+                                <span><kbd>↑</kbd><kbd>↓</kbd> Choose medicine</span>
+                                <span><kbd>Enter</kbd> Select batch</span>
                             </div>
                         </div>
                     </div>
@@ -303,6 +303,7 @@
                     <h5 class="modal-title fw-bold text-warning"><i class="fas fa-exchange-alt me-2"></i>Drug Substitutes</h5>
                     <p class="text-muted small mb-0" id="subModalSubtitle">Same composition available in stock</p>
                 </div>
+
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <div class="modal-body p-4">
@@ -316,6 +317,37 @@
                     <p class="text-muted mt-2">No substitutes found with stock available.</p>
                     <small class="text-muted">Ensure products have same drug content assigned in masters.</small>
                 </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="batchSelectModal" tabindex="-1" aria-labelledby="batchSelectModalTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg">
+        <div class="modal-content border-0 shadow-lg rounded-4">
+            <div class="modal-header border-0 pb-2">
+                <div>
+                    <div class="text-uppercase text-success small fw-bold mb-1">Select stock batch</div>
+                    <h5 class="modal-title fw-bold" id="batchSelectModalTitle">Select batch</h5>
+                    <p class="text-muted small mb-0" id="batchSelectModalSubtitle"></p>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close batch selection"></button>
+            </div>
+            <div class="modal-body pt-2">
+                <div class="row g-2 text-muted small fw-semibold px-2 mb-2 d-none d-md-flex">
+                    <div class="col-md-4">Batch / Expiry</div>
+                    <div class="col-md-3">Price</div>
+                    <div class="col-md-3">Available</div>
+                    <div class="col-md-2 text-end">Action</div>
+                </div>
+                <div id="batchSelectList" class="d-grid gap-2" role="list"></div>
+                <div id="batchSelectEmpty" class="d-none text-center text-muted py-4">
+                    No batches are currently available for this medicine.
+                </div>
+            </div>
+            <div class="modal-footer border-0 pt-0 justify-content-between">
+                <span class="small text-muted"><i class="fas fa-circle-info me-1"></i>Check batch number and expiry before selecting.</span>
+                <button type="button" class="btn btn-outline-secondary rounded-pill px-4" data-bs-dismiss="modal">Cancel</button>
             </div>
         </div>
     </div>
@@ -555,8 +587,9 @@
                         <ol class="small">
                             <li class="mb-2">Press <kbd>/</kbd> or click search box</li>
                             <li class="mb-2">Type medicine name (autocomplete)</li>
-                            <li class="mb-2">Press <kbd>↓</kbd> or <kbd>↑</kbd> to navigate batches</li>
-                            <li class="mb-2">Press <kbd>↵ Enter</kbd> to add selected batch</li>
+                            <li class="mb-2">Press <kbd>↓</kbd> or <kbd>↑</kbd> to choose a medicine</li>
+                            <li class="mb-2">Press <kbd>↵ Enter</kbd> to open its batch list</li>
+                            <li class="mb-2">Select the correct batch and expiry to add it</li>
                             <li class="mb-2">Enter quantity in table row</li>
                             <li class="mb-2">Press <kbd>↵ Enter</kbd> to search next item</li>
                             <li class="mb-2">Repeat steps 2-6 for more items</li>
@@ -571,13 +604,13 @@
                                 <div><kbd>/</kbd> → Focus search</div>
                             </div>
                             <div class="mb-3 p-2 bg-light rounded">
-                                <div><kbd>↓</kbd> → Next batch in results</div>
+                                <div><kbd>↓</kbd> → Next medicine in results</div>
                             </div>
                             <div class="mb-3 p-2 bg-light rounded">
-                                <div><kbd>↑</kbd> → Previous batch</div>
+                                <div><kbd>↑</kbd> → Previous medicine</div>
                             </div>
                             <div class="mb-3 p-2 bg-light rounded">
-                                <div><kbd>↵</kbd> → Add item / Go to search</div>
+                                <div><kbd>↵</kbd> → Select medicine / batch</div>
                             </div>
                             <div class="mb-3 p-2 bg-light rounded">
                                 <div><kbd>Esc</kbd> → Focus search from qty field</div>
@@ -877,5 +910,5 @@
         csrfToken: '{{ csrf_token }}'
     };
 </script>
-<script src="{% static 'js/sales/pos.js' %}?v=2.8.1"></script>
+<script src="{% static 'js/sales/pos.js' %}?v=2.8.3"></script>
 {% endblock %}

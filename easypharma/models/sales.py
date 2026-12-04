@@ -17,7 +17,7 @@ class Customer(TenantAwareModel):
         return self.name
 
 class SaleInvoice(TenantAwareModel):
-    invoice_number = models.CharField(max_length=50, unique=True)
+    invoice_number = models.CharField(max_length=50)
     customer = models.ForeignKey(Customer, on_delete=models.SET_NULL, null=True, blank=True)
     patient_name = models.CharField(max_length=200, null=True, blank=True)
     patient_address = models.CharField(max_length=200, null=True, blank=True)
@@ -36,6 +36,14 @@ class SaleInvoice(TenantAwareModel):
 
     def __str__(self):
         return self.invoice_number
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=('tenant', 'invoice_number'),
+                name='saleinvoice_tenant_number_uniq',
+            ),
+        ]
 
 class SaleItem(TenantAwareModel):
     sale_invoice = models.ForeignKey(SaleInvoice, on_delete=models.CASCADE, related_name='items')

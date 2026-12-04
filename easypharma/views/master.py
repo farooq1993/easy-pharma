@@ -111,6 +111,10 @@ class MasterCRUDView(LoginRequiredMixin,View):
         context['items'] = page_obj
         context['page_obj'] = page_obj
         context['search_query'] = search_query
+        if master_type == 'drug-company':
+            context['company_options'] = DrugCompany.objects.filter(
+                tenant=request.tenant
+            ).only('id', 'company_name', 'sht_name').order_by('company_name', 'id')
         return render(request, 'masters/generic_master.html', context)
 
     def post(self, request, master_type):
@@ -225,24 +229,6 @@ class MasterCRUDView(LoginRequiredMixin,View):
                 item = request.tenant
                 if item.id != data.get('id'):
                     return JsonResponse({'error': 'Invalid tenant id'}, status=400)
-            elif master_type == 'drug-company':
-                with transaction.atomic():
-                    item = get_object_or_404(
-                        model.objects.select_for_update(),
-                        id=data.get('id'),
-                        tenant=request.tenant,
-                    )
-                    linked_product_count = Products.objects.filter(compny_name_id=item.id).count()
-                    if linked_product_count:
-                        noun = 'product' if linked_product_count == 1 else 'products'
-                        return JsonResponse({
-                            'error': (
-                                f"Cannot delete {item.company_name}: it is linked to "
-                                f"{linked_product_count} {noun}. Reassign or remove the company "
-                                "from those products first."
-                            )
-                        }, status=409)
-                    item.delete()
             else:
                 item = get_object_or_404(model, id=data.get('id'), tenant=request.tenant)
                 item.delete()
@@ -254,10 +240,6 @@ class MasterCRUDView(LoginRequiredMixin,View):
                 'error': 'This record is still used by other data and cannot be deleted.'
             }, status=409)
         except IntegrityError:
-            if master_type == 'drug-company':
-                return JsonResponse({
-                    'error': 'This company is still linked to products and cannot be deleted.'
-                }, status=409)
             return JsonResponse({'error': 'This record is still in use and cannot be deleted.'}, status=409)
         except Exception as e:
             return JsonResponse({'error': str(e)}, status=400)
