@@ -1297,14 +1297,16 @@
                 }
 
                 const safeNameForSub = prodName.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-                const availableBatchCount = batches.filter(batch => {
+                const availableBatches = batches.filter(batch => {
                     const stock = Number(batch.stock !== undefined ? batch.stock : batch.current_quantity) || 0;
                     return stock > 0 && !isExpired(batch.expiry || batch.expiry_date);
-                }).length;
-                const previewBatch = batches.find(batch => {
-                    const stock = Number(batch.stock !== undefined ? batch.stock : batch.current_quantity) || 0;
-                    return stock > 0 && !isExpired(batch.expiry || batch.expiry_date);
-                }) || batches[0];
+                });
+                const availableBatchCount = availableBatches.length;
+                const availableStockQuantity = availableBatches.reduce(
+                    (total, batch) => total + (Number(batch.stock !== undefined ? batch.stock : batch.current_quantity) || 0),
+                    0
+                );
+                const previewBatch = availableBatches[0] || batches[0];
                 const previewMrp = Number(previewBatch?.mrp_pack || previewBatch?.mrp) || 0;
                 const previewExpiry = previewBatch?.expiry || previewBatch?.expiry_date || '—';
                 productGroup.innerHTML = `
@@ -1327,6 +1329,7 @@
                         <span class="text-muted">Earliest in-stock batch:</span>
                         <span class="badge bg-success-subtle text-success border border-success-subtle">MRP ₹${previewMrp.toFixed(2)}</span>
                         <span class="badge bg-light text-secondary border"><i class="far fa-clock me-1"></i>Exp: ${previewExpiry}</span>
+                        <span class="badge bg-primary-subtle text-primary border border-primary-subtle fs-6 fw-semibold">Stock Qty: ${availableStockQuantity}</span>
                         <span class="text-muted">${availableBatchCount} in-stock batch${availableBatchCount === 1 ? '' : 'es'}</span>
                     </div>
                 `;
