@@ -46,7 +46,7 @@ class Products(TenantAwareModel):  # ✅ CHANGED: Inherit from TenantAwareModel
     product_tax = models.ForeignKey(ProductTax, on_delete=models.CASCADE, null=True, blank=True)
     product_hsn_code = models.CharField(max_length=20)
     product_content = models.ForeignKey(ProductContent, on_delete=models.CASCADE, null=True, blank=True)
-    compny_name = models.ForeignKey(DrugCompany, on_delete=models.PROTECT, null=True, blank=True)
+    compny_name = models.ForeignKey(DrugCompany, on_delete=models.SET_NULL, null=True, blank=True)
     conversion_factor = models.PositiveIntegerField(default=1, help_text="Number of units per pack (e.g. 10 tablets per strip)")
     minimum_stock_level = models.PositiveIntegerField(default=0, help_text="Minimum stock level to trigger restocking alerts")
     

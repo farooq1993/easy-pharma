@@ -8,7 +8,7 @@ from django.contrib.sessions.middleware import SessionMiddleware
 from django.core.cache import cache
 from django.test import RequestFactory, SimpleTestCase, TestCase
 from django.test.utils import CaptureQueriesContext
-from django.db import connection
+from django.db import IntegrityError, connection, transaction
 from django.utils import timezone
 
 import json
@@ -224,6 +224,18 @@ class SalesReturnFlowTests(TestCase):
             unit_price=Decimal('200.00'),
             total_amount=Decimal('400.00'),
         )
+
+    def test_pos_page_renders_batch_selection_modal(self):
+        request = self.factory.get('/pos/')
+        request.tenant = self.tenant
+        request.user = self.user
+
+        response = POSView().get(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'batchSelectModal')
+        self.assertContains(response, 'Select stock batch')
+        self.assertContains(response, 'batchSelectList')
 
     def post_return(self, data):
         request = self.factory.post('/pos/returns/create/', data)
@@ -1148,7 +1160,7 @@ class DrugCompanyDeletionTests(TestCase):
         )
         self.factory = RequestFactory()
 
-    def test_company_delete_is_blocked_when_products_still_use_it(self):
+    def test_deleting_company_unlinks_but_preserves_products(self):
         request = self.factory.delete(
             '/masters/drug-company/',
             data=json.dumps({'id': self.company.id}),
@@ -1159,10 +1171,11 @@ class DrugCompanyDeletionTests(TestCase):
 
         response = MasterCRUDView().delete(request, 'drug-company')
 
-        self.assertEqual(response.status_code, 409)
-        self.assertIn('linked to 1 product', json.loads(response.content)['error'])
-        self.assertTrue(DrugCompany.objects.filter(id=self.company.id).exists())
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(DrugCompany.objects.filter(id=self.company.id).exists())
         self.assertTrue(Products.objects.filter(id=self.product.id).exists())
+        self.product.refresh_from_db()
+        self.assertIsNone(self.product.compny_name_id)
 
     def test_unreferenced_company_can_be_deleted(self):
         self.product.compny_name = None
@@ -1179,3 +1192,78 @@ class DrugCompanyDeletionTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertFalse(DrugCompany.objects.filter(id=self.company.id).exists())
+
+    def test_company_page_renders_searchable_saved_company_list(self):
+        second_company = DrugCompany.objects.create(
+            tenant=self.tenant,
+            company_name='Another Medical Company',
+            sht_name='AMC',
+        )
+        request = self.factory.get('/masters/type/drug-company/')
+        request.user = self.user
+        request.tenant = self.tenant
+
+        response = MasterCRUDView().get(request, 'drug-company')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'companyEditModal')
+        self.assertContains(response, 'companyPickerSearch')
+        self.assertContains(response, self.company.company_name)
+        self.assertContains(response, second_company.company_name)
+        self.assertContains(response, 'openCompanyEditor')
+
+
+class SaleInvoiceTenantUniquenessTests(TestCase):
+    def setUp(self):
+        user_model = get_user_model()
+        self.user_one = user_model.objects.create_user(
+            username='invoice-tenant-one',
+            user_type='tenant_owner',
+            password='secret123',
+        )
+        self.user_two = user_model.objects.create_user(
+            username='invoice-tenant-two',
+            user_type='tenant_owner',
+            password='secret123',
+        )
+        self.tenant_one = Tenant.objects.create(
+            name='Invoice Tenant One',
+            subdomain='invoiceone',
+            pharmacy_name='Invoice Pharmacy One',
+            address='Test Address',
+            phone='1234567890',
+            city='Test City',
+            license_number='LIC-INVOICE-001',
+            owner=self.user_one,
+        )
+        self.tenant_two = Tenant.objects.create(
+            name='Invoice Tenant Two',
+            subdomain='invoicetwo',
+            pharmacy_name='Invoice Pharmacy Two',
+            address='Test Address',
+            phone='1234567891',
+            city='Test City',
+            license_number='LIC-INVOICE-002',
+            owner=self.user_two,
+        )
+
+    def test_same_invoice_number_is_allowed_for_different_tenants_only(self):
+        shared_number = 'INV-LEGACY-0001'
+        SaleInvoice.objects.create(
+            tenant=self.tenant_one,
+            user=self.user_one,
+            invoice_number=shared_number,
+        )
+        SaleInvoice.objects.create(
+            tenant=self.tenant_two,
+            user=self.user_two,
+            invoice_number=shared_number,
+        )
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                SaleInvoice.objects.create(
+                    tenant=self.tenant_one,
+                    user=self.user_one,
+                    invoice_number=shared_number,
+                )

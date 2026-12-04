@@ -1,8 +1,124 @@
 {% extends "includes/base.html" %}
 {% load static custom_filters %}
 
+{% block extra_css %}
+{{ block.super }}
+{% if master_type == 'drug-company' %}
+<style>
+    .drug-company-page .company-page-header {
+        gap: 1.25rem;
+    }
+
+    .drug-company-page .company-table-card,
+    .drug-company-page .company-toolbar {
+        border: 1px solid #e8edf3;
+        border-radius: 1rem;
+        box-shadow: 0 0.35rem 1.2rem rgba(15, 23, 42, 0.05);
+    }
+
+    .drug-company-page .company-table-card {
+        overflow: hidden;
+    }
+
+    .drug-company-page .company-table thead th {
+        padding-top: 1rem;
+        padding-bottom: 1rem;
+        color: #64748b;
+        font-size: 0.72rem;
+        letter-spacing: 0.06em;
+        white-space: nowrap;
+    }
+
+    .drug-company-page .company-table tbody td {
+        padding-top: 1rem;
+        padding-bottom: 1rem;
+    }
+
+    .drug-company-page .company-table tbody tr:hover {
+        background: #f8fbff;
+    }
+
+    .drug-company-page .company-actions {
+        white-space: nowrap;
+    }
+
+    .drug-company-page .company-header-actions {
+        flex-wrap: wrap;
+    }
+
+    .drug-company-page .company-picker-list {
+        max-height: 390px;
+        overflow-y: auto;
+    }
+
+    .drug-company-page .company-picker-option {
+        border: 0;
+        border-bottom: 1px solid #eef2f6;
+        text-align: left;
+        transition: background-color 0.15s ease;
+    }
+
+    .drug-company-page .company-picker-option:hover,
+    .drug-company-page .company-picker-option.active {
+        background: #eff6ff;
+    }
+
+    .drug-company-page .company-picker-option.active {
+        box-shadow: inset 3px 0 #0d6efd;
+    }
+
+    @media (max-width: 767.98px) {
+        .drug-company-page .company-header-actions {
+            width: 100%;
+            flex-direction: column;
+            align-items: stretch !important;
+        }
+
+        .drug-company-page .company-header-actions form {
+            width: 100%;
+        }
+
+        .drug-company-page .company-header-actions .form-control {
+            min-width: 0;
+        }
+
+        .drug-company-page .company-header-actions > button {
+            width: 100%;
+        }
+    }
+</style>
+{% endif %}
+{% endblock %}
+
 {% block content %}
-<div class="container-fluid py-4">
+<div class="container-fluid py-4 {% if master_type == 'drug-company' %}drug-company-page{% endif %}">
+    {% if master_type == 'drug-company' %}
+    <div class="d-flex flex-column flex-xl-row align-items-xl-center justify-content-between company-page-header mb-4">
+        <div>
+            <div class="d-flex align-items-center gap-2 mb-2">
+                <span class="badge rounded-pill bg-primary-subtle text-primary px-3 py-2">MASTER DATA</span>
+                <span class="text-muted small"><span id="companyTotalCount">{{ page_obj.paginator.count }}</span> companies</span>
+            </div>
+            <h2 class="fw-bold mb-1">{{ title }}</h2>
+            <p class="text-muted mb-0">Manage company names and short names used across your product catalog.</p>
+        </div>
+        <div class="d-flex align-items-center gap-2 company-header-actions">
+            <form method="GET" class="d-flex gap-2">
+                <div class="input-group">
+                    <span class="input-group-text bg-white border-end-0"><i class="fas fa-search text-muted"></i></span>
+                    <input type="text" name="q" class="form-control border-start-0 ps-0 shadow-none" placeholder="Search companies..." value="{{ search_query }}" aria-label="Search companies">
+                </div>
+                <button type="submit" class="btn btn-primary px-3" aria-label="Search companies">Search</button>
+                {% if search_query %}
+                <a href="?" class="btn btn-outline-secondary" aria-label="Clear search">Clear</a>
+                {% endif %}
+            </form>
+            <button type="button" class="btn btn-success text-nowrap px-3" data-bs-toggle="modal" data-bs-target="#addModal">
+                <i class="fas fa-plus me-2"></i>Add Company
+            </button>
+        </div>
+    </div>
+    {% else %}
     <div class="row align-items-center mb-4">
         <div class="col">
             <h2 class="fw-bold mb-0">{{ title }}</h2>
@@ -25,6 +141,7 @@
         </div>
         {% endif %}
     </div>
+    {% endif %}
 
     {% include 'includes/messages.html' %}
 
@@ -92,10 +209,10 @@
 
     {% else %}
     <!-- Generic Master: Table Layout -->
-    <div class="card border-0 shadow-sm rounded-4">
+    <div class="card border-0 shadow-sm rounded-4 {% if master_type == 'drug-company' %}company-table-card{% endif %}">
         <div class="card-body p-0">
             <div class="table-responsive">
-                <table class="table table-hover align-middle mb-0">
+                <table class="table table-hover align-middle mb-0 {% if master_type == 'drug-company' %}company-table{% endif %}">
                     <thead class="bg-light text-muted small text-uppercase">
                         <tr>
                             <th class="ps-4">#</th>
@@ -108,6 +225,26 @@
                     <tbody>
                         {% for item in items %}
                         <tr id="row-{{ item.id }}">
+                            {% if master_type == 'drug-company' %}
+                            <td class="ps-4 text-muted"><span class="badge rounded-pill bg-light text-secondary">#{{ item.id }}</span></td>
+                            <td>
+                                <div class="fw-semibold text-dark" data-company-name-display>{{ item.company_name|default:"Unnamed company" }}</div>
+                                <div class="small text-muted">Company</div>
+                            </td>
+                            <td>
+                                <span class="badge bg-light text-secondary fw-normal" data-company-short-display>{{ item.sht_name|default:"No short name" }}</span>
+                            </td>
+                            <td class="text-end pe-4 company-actions">
+                                <button type="button" class="btn btn-sm btn-outline-primary rounded-3 me-1" onclick="openCompanyEditor({{ item.id }})" aria-label="Edit {{ item.company_name|default:'company' }}">
+                                    <i class="fas fa-pen-to-square me-sm-1"></i><span class="d-none d-sm-inline">Edit</span>
+                                </button>
+                                {% if not hide_add_button %}
+                                <button type="button" class="btn btn-sm btn-outline-danger rounded-3" onclick="deleteItem({{ item.id }})" aria-label="Delete {{ item.company_name|default:'company' }}">
+                                    <i class="fas fa-trash"></i>
+                                </button>
+                                {% endif %}
+                            </td>
+                            {% else %}
                             <td class="ps-4 text-muted">{{ forloop.counter }}</td>
                             {% for field in fields %}
                             <td>
@@ -134,6 +271,7 @@
                                     {% endif %}
                                 </div>
                             </td>
+                            {% endif %}
                         </tr>
                         {% empty %}
                         <tr>
@@ -188,20 +326,20 @@
 </div>
 
 <!-- Add Modal -->
-<div class="modal fade" id="addModal" tabindex="-1">
+<div class="modal fade" id="addModal" tabindex="-1" aria-labelledby="addModalTitle" aria-hidden="true">
     <div class="modal-dialog">
         <div class="modal-content border-0 rounded-4 shadow">
             <div class="modal-header border-0 pb-0">
-                <h5 class="modal-title fw-bold">Add {{ title }}</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                <h5 class="modal-title fw-bold" id="addModalTitle">Add {{ title }}</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <form method="POST">
                 {% csrf_token %}
                 <div class="modal-body p-4">
                     {% for field in fields %}
                     <div class="mb-3">
-                        <label class="form-label small text-uppercase fw-bold">{{ field.label }}</label>
-                        <input type="{{ field.type }}" name="{{ field.name }}" class="form-control py-2" required>
+                        <label for="add-{{ field.name }}" class="form-label small text-uppercase fw-bold">{{ field.label }}{% if master_type == 'drug-company' and field.name == 'sht_name' %} <span class="text-muted fw-normal">(optional)</span>{% endif %}</label>
+                        <input type="{{ field.type }}" id="add-{{ field.name }}" name="{{ field.name }}" class="form-control py-2" {% if not master_type == 'drug-company' or field.name == 'company_name' %}required{% endif %}>
                     </div>
                     {% endfor %}
                 </div>
@@ -212,7 +350,70 @@
             </form>
         </div>
     </div>
-</div>
+    </div>
+
+    {% if master_type == 'drug-company' %}
+    <div class="modal fade" id="companyEditModal" tabindex="-1" aria-labelledby="companyEditModalTitle" aria-hidden="true">
+        <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content border-0 rounded-4 shadow-lg">
+                <div class="modal-header px-4 py-3">
+                    <div>
+                        <h5 class="modal-title fw-bold mb-1" id="companyEditModalTitle">Edit drug company</h5>
+                        <p class="text-muted small mb-0">Search saved companies, select one, and update its details.</p>
+                    </div>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body p-3 p-md-4">
+                    <div id="companyEditFeedback" class="alert d-none" role="alert"></div>
+                    <div class="row g-4">
+                        <section class="col-lg-5" aria-labelledby="companyPickerHeading">
+                            <label for="companyPickerSearch" class="form-label fw-semibold" id="companyPickerHeading">Saved companies</label>
+                            <div class="input-group mb-2">
+                                <span class="input-group-text bg-white"><i class="fas fa-search text-muted"></i></span>
+                                <input type="search" class="form-control" id="companyPickerSearch" placeholder="Search company names..." autocomplete="off">
+                            </div>
+                            <div class="small text-muted mb-2"><span id="companyPickerCount">{{ company_options|length }}</span> companies</div>
+                            <div class="company-picker-list border rounded-3" id="companyPickerList">
+                                {% for company in company_options %}
+                                <button type="button" class="company-picker-option w-100 p-3 bg-white {% if forloop.last %}border-bottom-0{% endif %}" data-company-id="{{ company.id }}" data-company-name="{{ company.company_name|default:'' }}" data-company-short-name="{{ company.sht_name|default:'' }}" onclick="selectCompanyForEdit(this)">
+                                    <span class="d-flex justify-content-between align-items-start gap-2">
+                                        <span class="fw-semibold text-dark text-break" data-company-option-name>{{ company.company_name|default:"Unnamed company" }}</span>
+                                        <span class="small text-muted text-nowrap" data-company-option-id>#{{ company.id }}</span>
+                                    </span>
+                                    <span class="d-block small text-muted mt-1" data-company-option-short>{{ company.sht_name|default:"No short name" }}</span>
+                                </button>
+                                {% empty %}
+                                <div class="text-center text-muted py-4">No saved companies found.</div>
+                                {% endfor %}
+                            </div>
+                            <div class="small text-muted mt-2 d-none" id="companyPickerEmpty">No companies match your search.</div>
+                        </section>
+                        <section class="col-lg-7" aria-labelledby="companyEditFormHeading">
+                            <div class="bg-light rounded-4 p-3 p-md-4 h-100">
+                                <h6 class="fw-bold mb-3" id="companyEditFormHeading">Company details</h6>
+                                <form id="companyEditForm">
+                                    <input type="hidden" id="editCompanyId">
+                                    <div class="mb-3">
+                                        <label for="editCompanyName" class="form-label fw-semibold">Company name</label>
+                                        <input type="text" class="form-control form-control-lg" id="editCompanyName" maxlength="100" required disabled>
+                                    </div>
+                                    <div class="mb-3">
+                                        <label for="editCompanyShortName" class="form-label fw-semibold">Short name <span class="text-muted fw-normal">(optional)</span></label>
+                                        <input type="text" class="form-control" id="editCompanyShortName" maxlength="6" disabled>
+                                        <div class="form-text">Maximum 6 characters.</div>
+                                    </div>
+                                    <button type="submit" class="btn btn-primary px-4" id="saveCompanyEdit" disabled>
+                                        <i class="fas fa-save me-2"></i>Save changes
+                                    </button>
+                                </form>
+                            </div>
+                        </section>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    {% endif %}
 
 <script>
 function toggleEdit(id) {
@@ -262,9 +463,146 @@ async function deleteItem(id) {
     const result = await response.json().catch(() => ({}));
     if (response.ok) {
         document.getElementById(`row-${id}`).remove();
+        {% if master_type == 'drug-company' %}
+        const companyOption = document.querySelector(`.company-picker-option[data-company-id="${id}"]`);
+        if (companyOption) companyOption.remove();
+        updateCompanyPicker();
+        const totalCount = document.getElementById('companyTotalCount');
+        if (totalCount) totalCount.textContent = Math.max(0, Number(totalCount.textContent) - 1);
+        {% endif %}
     } else {
         alert(result.error || 'Failed to delete record');
     }
 }
+
+{% if master_type == 'drug-company' %}
+function updateCompanyPicker() {
+    const search = document.getElementById('companyPickerSearch');
+    const options = Array.from(document.querySelectorAll('.company-picker-option'));
+    const query = search.value.trim().toLocaleLowerCase();
+    let visibleCount = 0;
+
+    options.forEach(option => {
+        const searchText = `${option.dataset.companyName} ${option.dataset.companyShortName}`.toLocaleLowerCase();
+        const isVisible = searchText.includes(query);
+        option.classList.toggle('d-none', !isVisible);
+        if (isVisible) visibleCount += 1;
+    });
+
+    document.getElementById('companyPickerCount').textContent = visibleCount;
+    document.getElementById('companyPickerEmpty').classList.toggle('d-none', visibleCount > 0);
+}
+
+function selectCompanyForEdit(option) {
+    const currentId = document.getElementById('editCompanyId').value;
+    if (currentId && currentId !== option.dataset.companyId) {
+        const currentOption = document.querySelector(`.company-picker-option[data-company-id="${currentId}"]`);
+        const currentName = document.getElementById('editCompanyName').value;
+        const currentShortName = document.getElementById('editCompanyShortName').value;
+        if (currentOption && (
+            currentName !== currentOption.dataset.companyName ||
+            currentShortName !== currentOption.dataset.companyShortName
+        ) && !window.confirm('Discard unsaved company changes?')) {
+            return;
+        }
+    }
+
+    const companyId = option.dataset.companyId;
+    document.getElementById('editCompanyId').value = companyId;
+    document.getElementById('editCompanyName').value = option.dataset.companyName;
+    document.getElementById('editCompanyShortName').value = option.dataset.companyShortName;
+    document.getElementById('editCompanyName').disabled = false;
+    document.getElementById('editCompanyShortName').disabled = false;
+    document.getElementById('saveCompanyEdit').disabled = false;
+    document.getElementById('companyEditFeedback').classList.add('d-none');
+    document.querySelectorAll('.company-picker-option').forEach(item => {
+        item.classList.toggle('active', item === option);
+    });
+}
+
+function openCompanyEditor(id) {
+    const option = document.querySelector(`.company-picker-option[data-company-id="${id}"]`);
+    if (!option) return;
+
+    selectCompanyForEdit(option);
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('companyEditModal')).show();
+}
+
+async function saveCompanyEdit(event) {
+    event.preventDefault();
+    const companyId = document.getElementById('editCompanyId').value;
+    const companyName = document.getElementById('editCompanyName').value.trim();
+    const shortName = document.getElementById('editCompanyShortName').value.trim();
+    const saveButton = document.getElementById('saveCompanyEdit');
+    const feedback = document.getElementById('companyEditFeedback');
+
+    if (!companyId || !companyName) {
+        feedback.textContent = 'Select a company and enter its name.';
+        feedback.className = 'alert alert-warning';
+        return;
+    }
+
+    saveButton.disabled = true;
+    saveButton.innerHTML = '<span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>Saving...';
+    feedback.classList.add('d-none');
+
+    try {
+        const response = await fetch(window.location.pathname, {
+            method: 'PATCH',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRFToken': '{{ csrf_token }}'
+            },
+            body: JSON.stringify({
+                id: Number(companyId),
+                company_name: companyName,
+                sht_name: shortName
+            })
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            throw new Error(result.error || 'Could not save company details.');
+        }
+
+        const option = document.querySelector(`.company-picker-option[data-company-id="${companyId}"]`);
+        if (option) {
+            option.dataset.companyName = companyName;
+            option.dataset.companyShortName = shortName;
+            option.querySelector('[data-company-option-name]').textContent = companyName;
+            option.querySelector('[data-company-option-short]').textContent = shortName || 'No short name';
+        }
+
+        const row = document.getElementById(`row-${companyId}`);
+        if (row) {
+            row.querySelector('[data-company-name-display]').textContent = companyName;
+            row.querySelector('[data-company-short-display]').textContent = shortName || 'No short name';
+        }
+
+        updateCompanyPicker();
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('companyEditModal')).hide();
+    } catch (error) {
+        feedback.textContent = error.message;
+        feedback.className = 'alert alert-danger';
+    } finally {
+        saveButton.disabled = !companyId;
+        saveButton.innerHTML = '<i class="fas fa-save me-2"></i>Save changes';
+    }
+}
+
+document.getElementById('companyPickerSearch').addEventListener('input', updateCompanyPicker);
+document.getElementById('companyEditForm').addEventListener('submit', saveCompanyEdit);
+document.getElementById('companyEditModal').addEventListener('hidden.bs.modal', () => {
+    document.getElementById('companyPickerSearch').value = '';
+    document.getElementById('editCompanyId').value = '';
+    document.getElementById('editCompanyName').value = '';
+    document.getElementById('editCompanyShortName').value = '';
+    document.getElementById('editCompanyName').disabled = true;
+    document.getElementById('editCompanyShortName').disabled = true;
+    document.getElementById('saveCompanyEdit').disabled = true;
+    document.querySelectorAll('.company-picker-option').forEach(option => option.classList.remove('active'));
+    document.getElementById('companyEditFeedback').classList.add('d-none');
+    updateCompanyPicker();
+});
+{% endif %}
 </script>
 {% endblock %}
