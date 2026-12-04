@@ -611,7 +611,7 @@ def home_view(request):
         messages.warning(request, "No pharmacy linked to your account. Please assign one in Admin.")
     
     tenant_id = request.tenant.id if request.tenant else 0
-    cache_key = f"dashboard_dynamic_context_v10:{tenant_id}:{period}"
+    cache_key = f"dashboard_dynamic_context_v11:{tenant_id}:{period}"
     
     context = cache.get(cache_key)
     if context is None:
@@ -657,8 +657,12 @@ def home_view(request):
         elif period != 'all':
             sales_qs = sales_qs.filter(created_at__date__gte=start_date, created_at__date__lte=today)
 
-        period_revenue = float(sales_qs.aggregate(Sum('total_amount'))['total_amount__sum'] or 0)
-        period_transactions = sales_qs.count()
+        sales_summary = sales_qs.aggregate(
+            revenue=Sum('total_amount'),
+            transactions=Count('id'),
+        )
+        period_revenue = float(sales_summary['revenue'] or 0)
+        period_transactions = sales_summary['transactions']
         average_bill_value = round(period_revenue / period_transactions, 2) if period_transactions else 0
         sales_return_qs = SalesReturn.objects.filter(tenant=request.tenant) if request.tenant else SalesReturn.objects.none()
         if period == 'yesterday':
@@ -853,26 +857,48 @@ def home_view(request):
         trend_labels = []
         trend_sales = []
         trend_purchase = []
+        trend_start = today - timedelta(days=6 * step - 1)
+        thirty_days_ago = today - timedelta(days=29)
+        sales_chart_start = min(trend_start, thirty_days_ago)
+        daily_sales_data = SaleInvoice.objects.filter(
+            tenant=request.tenant,
+            created_at__date__gte=sales_chart_start,
+            created_at__date__lte=today,
+        ).annotate(
+            day=TruncDate('created_at')
+        ).values('day').annotate(
+            total=Sum('total_amount')
+        ) if request.tenant else []
+        daily_sales_map = {
+            item['day']: float(item['total'] or 0)
+            for item in daily_sales_data
+            if item['day']
+        }
+        daily_purchase_data = PurchaseInvoice.objects.filter(
+            tenant=request.tenant,
+            purchase_date__gte=trend_start,
+            purchase_date__lte=today,
+        ).values('purchase_date').annotate(
+            total=Sum('total_amount')
+        ) if request.tenant else []
+        daily_purchase_map = {
+            item['purchase_date']: float(item['total'] or 0)
+            for item in daily_purchase_data
+            if item['purchase_date']
+        }
 
         for i in range(5, -1, -1):
             b_end = today - timedelta(days=i * step)
             b_start = b_end - timedelta(days=step - 1)
-            
-            s_sum = float(SaleInvoice.objects.filter(
-                tenant=request.tenant,
-                created_at__date__gte=b_start,
-                created_at__date__lte=b_end
-            ).aggregate(Sum('total_amount'))['total_amount__sum'] or 0) if request.tenant else 0.0
-            
-            p_sum = float(PurchaseInvoice.objects.filter(
-                tenant=request.tenant,
-                purchase_date__gte=b_start,
-                purchase_date__lte=b_end
-            ).aggregate(Sum('total_amount'))['total_amount__sum'] or 0) if request.tenant else 0.0
-            
             trend_labels.append(b_end.strftime('%d %b'))
-            trend_sales.append(round(s_sum, 2))
-            trend_purchase.append(round(p_sum, 2))
+            trend_sales.append(round(sum(
+                daily_sales_map.get(b_start + timedelta(days=offset), 0.0)
+                for offset in range(step)
+            ), 2))
+            trend_purchase.append(round(sum(
+                daily_purchase_map.get(b_start + timedelta(days=offset), 0.0)
+                for offset in range(step)
+            ), 2))
 
         # Dashboard chart data expected by the restored template.
         first_month_index = today.year * 12 + today.month - 1 - 11
@@ -917,21 +943,6 @@ def home_view(request):
             for method in payment_labels
         ]
 
-        thirty_days_ago = today - timedelta(days=29)
-        daily_sales_data = SaleInvoice.objects.filter(
-            tenant=request.tenant,
-            created_at__date__gte=thirty_days_ago,
-            created_at__date__lte=today,
-        ).annotate(
-            day=TruncDate('created_at')
-        ).values('day').annotate(
-            total=Sum('total_amount')
-        ) if request.tenant else []
-        daily_sales_map = {
-            item['day']: float(item['total'] or 0)
-            for item in daily_sales_data
-            if item['day']
-        }
         sales_last_30_days = []
         labels_last_30_days = []
         for offset in range(29, -1, -1):

@@ -51,7 +51,22 @@ def _invalidate_on_sale(instance, created=None, **kwargs):
         except Exception as e:
             logger.warning('Cache invalidation failed (sale): %s', e)
 
-    transaction.on_commit(invalidate)
+    transaction.on_commit(invalidate, using=kwargs.get('using'))
+
+
+def _invalidate_dashboard_on_change(instance, **kwargs):
+    tenant_id = getattr(instance, 'tenant_id', None)
+    if tenant_id is None:
+        return
+
+    def invalidate():
+        try:
+            from easypharma.dashboard_cache import invalidate_dashboard_context
+            invalidate_dashboard_context(tenant_id)
+        except Exception as e:
+            logger.warning('Dashboard cache invalidation failed: %s', e)
+
+    transaction.on_commit(invalidate, using=kwargs.get('using'))
 
 
 # ── Purchase Invoice — stock cache invalidate ─────────────────────────────────
@@ -146,6 +161,8 @@ def register_signals():
     from easypharma.models.purchase_invoice import PurchaseInvoice
     from easypharma.models.accounts import User
     from easypharma.models.Items import Products
+    from easypharma.models.sales import Customer, SalesReturn, PrescriptionReminder
+    from easypharma.models.stock import StockBatch
 
     post_save.connect(_invalidate_on_sale,     sender=SaleInvoice,     weak=False)
     post_delete.connect(_invalidate_on_sale,   sender=SaleInvoice,     weak=False)
@@ -153,6 +170,19 @@ def register_signals():
     post_delete.connect(_invalidate_on_purchase, sender=PurchaseInvoice, weak=False)
     post_save.connect(_invalidate_on_product, sender=Products, weak=False)
     post_delete.connect(_invalidate_on_product, sender=Products, weak=False)
+
+    dashboard_models = (
+        SaleInvoice,
+        PurchaseInvoice,
+        Products,
+        StockBatch,
+        SalesReturn,
+        Customer,
+        PrescriptionReminder,
+    )
+    for model in dashboard_models:
+        post_save.connect(_invalidate_dashboard_on_change, sender=model, weak=False)
+        post_delete.connect(_invalidate_dashboard_on_change, sender=model, weak=False)
 
     # User permission auto-creation
     post_save.connect(_auto_create_user_permission, sender=User, weak=False)

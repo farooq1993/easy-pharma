@@ -14,7 +14,7 @@
  *   • Proper Cache-Control header respect on API responses
  */
 
-const SW_VERSION = 'v2.0.7';
+const SW_VERSION = 'v2.0.8';
 const CACHE_STATIC = `ep-static-${SW_VERSION}`;
 const CACHE_PAGES  = `ep-pages-${SW_VERSION}`;
 const CACHE_API    = `ep-api-${SW_VERSION}`;
@@ -39,14 +39,14 @@ const PRECACHE_ASSETS = [
   // Key pages — cached so second visit is instant
   '/pos/',
   '/entry/',
-  '/home',
 ];
 
 // ─── URL matching patterns ────────────────────────────────────────────
 
-// Never cache auth/admin/logout
+// Always fetch authenticated and live pages from the server.
 const NETWORK_ONLY_PATTERNS = [
   /^\/$/,
+  /^\/home\/?$/,
   /\/accounts\//,
   /\/admin\//,
   /\/logout/,
