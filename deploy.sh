@@ -67,11 +67,20 @@ cat <<EOT > /etc/nginx/sites-available/easypharma
 server {
     listen 80;
     server_name 200.141.7.142;
+    client_max_body_size 20m;
+
+    gzip on;
+    gzip_vary on;
+    gzip_min_length 1024;
+    gzip_comp_level 5;
+    gzip_types text/css application/javascript text/javascript application/json application/manifest+json image/svg+xml;
 
     location = /favicon.ico { access_log off; log_not_found off; }
     
     location /static/ {
         alias /var/www/easypharma/staticfiles/;
+        access_log off;
+        add_header Cache-Control "public, max-age=3600";
     }
 
     location / {

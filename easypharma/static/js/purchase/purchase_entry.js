@@ -16,6 +16,46 @@ window.pendingCsvData = null;
 window.pendingMissingProducts = [];
 window.__isPurchaseSubmitting = false;
 
+function formatPurchaseDateDisplay(value) {
+    if (!value) return '';
+    const text = String(value).trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(text)) {
+        const [year, month, day] = text.slice(0, 10).split('-');
+        return `${day}-${month}-${year}`;
+    }
+    if (/^\d{2}-\d{2}-\d{4}$/.test(text)) return text;
+    return text;
+}
+
+function normalizePurchaseDate(value) {
+    const text = String(value || '').trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text;
+    const match = text.match(/^(\d{2})-(\d{2})-(\d{4})$/);
+    if (!match) return '';
+    const [, day, month, year] = match;
+    const date = new Date(Number(year), Number(month) - 1, Number(day));
+    if (
+        date.getFullYear() !== Number(year) ||
+        date.getMonth() !== Number(month) - 1 ||
+        date.getDate() !== Number(day)
+    ) return '';
+    return `${year}-${month}-${day}`;
+}
+
+function attachPurchaseDateFormatter(input) {
+    if (!input) return;
+    input.addEventListener('input', () => {
+        const digits = input.value.replace(/\D/g, '').slice(0, 8);
+        if (digits.length <= 2) input.value = digits;
+        else if (digits.length <= 4) input.value = `${digits.slice(0, 2)}-${digits.slice(2)}`;
+        else input.value = `${digits.slice(0, 2)}-${digits.slice(2, 4)}-${digits.slice(4)}`;
+    });
+    input.addEventListener('blur', () => {
+        if (input.value) input.value = formatPurchaseDateDisplay(input.value);
+    });
+}
+window.normalizePurchaseDate = normalizePurchaseDate;
+
 function getCookie(name) {
     let cookieValue = null;
     if (document.cookie && document.cookie !== '') {
@@ -1085,7 +1125,7 @@ function restorePurchaseDraft() {
                 document.getElementById('invoiceNumber').value = draft.invoice_number;
             }
             if (draft.purchase_date && document.getElementById('purchaseDate')) {
-                document.getElementById('purchaseDate').value = draft.purchase_date;
+                document.getElementById('purchaseDate').value = formatPurchaseDateDisplay(draft.purchase_date);
             }
             if (draft.discount_percentage && document.getElementById('summaryDiscountPerc')) {
                 document.getElementById('summaryDiscountPerc').value = draft.discount_percentage;
@@ -1328,9 +1368,16 @@ async function savePurchase() {
     const suppInput = document.getElementById('supplierSearchInput');
     const supplierName = suppInput ? suppInput.value.trim() : '';
     const invNo = document.getElementById('invoiceNumber').value.trim();
+    const purchaseDateInput = document.getElementById('purchaseDate');
+    const purchaseDate = normalizePurchaseDate(purchaseDateInput?.value);
 
     if (!supplier && !supplierName) return showToast('Select or enter supplier', 'error');
     if (!invNo) return showToast('Enter invoice number', 'error');
+    if (!purchaseDate) {
+        showToast('Enter a valid date in dd-mm-yyyy format', 'error');
+        purchaseDateInput?.focus();
+        return;
+    }
 
     // Prevent saving duplicate invoice
     if (duplicateInvoiceExists) {
@@ -1372,7 +1419,7 @@ async function savePurchase() {
         supplier_id: parsedSupplierId,
         supplier_name: supplierName,
         invoice_number: invNo,
-        purchase_date: document.getElementById('purchaseDate').value,
+        purchase_date: purchaseDate,
         items: items,
         sub_total: parseFloat(document.getElementById('summarySubTotal').innerText.replace(/[^0-9.-]+/g, '')) || 0,
         tax_amount: parseFloat(document.getElementById('summaryTax').innerText.replace(/[^0-9.-]+/g, '')) || 0,
@@ -2106,6 +2153,7 @@ window.handleSaveQuickProduct = window.handleSaveProduct;
  * ══════════════════════════════════════════════════════════════════════
  */
 document.addEventListener('DOMContentLoaded', function() {
+    attachPurchaseDateFormatter(document.getElementById('purchaseDate'));
     ['quickType', 'quickTax', 'quickSchedule', 'quickContent', 'quickCompany'].forEach(initQuickSelect);
 
     const searchInput = document.getElementById('productSearch');
@@ -2850,7 +2898,7 @@ function populateEditData(data) {
             badge.classList.remove('d-none');
         }
     }
-    document.getElementById('purchaseDate').value = data.purchase_date || '';
+    document.getElementById('purchaseDate').value = formatPurchaseDateDisplay(data.purchase_date);
     document.getElementById('summaryDiscount').value = parseFloat(data.discount_amount || 0).toFixed(2);
     document.getElementById('summaryDiscountPerc').value = parseFloat(data.discount_percentage || 0).toFixed(2);
     if (data.payment_mode) document.getElementById('summaryPaymentMode').value = data.payment_mode;

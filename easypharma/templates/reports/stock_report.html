@@ -106,7 +106,7 @@
                         </thead>
                         <tbody>
                             {% for stock in stocks %}
-                            <tr>
+                            <tr data-stock-batch-id="{{ stock.id }}">
                                 <td class="ps-3 ps-md-4 fw-bold text-dark medicine-name-cell">{{ stock.product.product_name }}</td>
                                 <td class="text-nowrap">{{ stock.product.product_packing }}</td>
                                 <td><span class="badge bg-light text-dark border px-2 py-1 font-monospace">{{ stock.batch_number }}</span></td>
@@ -129,8 +129,16 @@
                                     {% endif %}
                                 </td>
                                 <td class="text-end pe-3 pe-md-4">
-                                    <button type="button" class="btn btn-sm btn-outline-primary rounded-pill px-3 py-1 btn-edit-touch" 
-                                            onclick="openEditBatchModal('{{ stock.id }}', '{{ stock.product.product_name|escapejs }}', '{{ stock.batch_number|escapejs }}', '{{ stock.expiry_date|date:'m/Y' }}', '{{ stock.mrp }}', '{{ stock.sale_price }}', '{{ stock.current_quantity }}', '{{ stock.product.conversion_factor|default:1 }}')" 
+                                    <button type="button" class="btn btn-sm btn-outline-primary rounded-pill px-3 py-1 btn-edit-touch"
+                                            data-batch-id="{{ stock.id }}"
+                                            data-product-name="{{ stock.product.product_name|escape }}"
+                                            data-batch-number="{{ stock.batch_number|escape }}"
+                                            data-expiry="{{ stock.expiry_date|date:'m/Y' }}"
+                                            data-mrp="{{ stock.mrp }}"
+                                            data-sale-price="{{ stock.sale_price|default_if_none:'' }}"
+                                            data-quantity="{{ stock.current_quantity }}"
+                                            data-factor="{{ stock.product.conversion_factor|default:1 }}"
+                                            onclick="openEditBatchModalFromButton(this)"
                                             title="Edit Batch Details">
                                         <i class="fas fa-edit me-1"></i> Edit
                                     </button>
@@ -265,6 +273,71 @@ function openEditBatchModal(id, productName, batchNo, expiry, mrp, salePrice, qu
     myModal.show();
 }
 
+function openEditBatchModalFromButton(button) {
+    openEditBatchModal(
+        button.dataset.batchId,
+        button.dataset.productName,
+        button.dataset.batchNumber,
+        button.dataset.expiry,
+        button.dataset.mrp,
+        button.dataset.salePrice,
+        button.dataset.quantity,
+        button.dataset.factor
+    );
+}
+
+function formatStockExpiry(value) {
+    const match = String(value || '').match(/^(\d{1,2})[/-](\d{2}|\d{4})$/);
+    if (!match) return value;
+    const year = match[2].length === 2 ? `20${match[2]}` : match[2];
+    return `${match[1].padStart(2, '0')}/${year}`;
+}
+
+function applyStockBatchEditToRow(payload) {
+    const row = Array.from(document.querySelectorAll('[data-stock-batch-id]'))
+        .find(item => item.dataset.stockBatchId === String(payload.batch_id));
+    if (!row) return;
+    const button = row.querySelector('.btn-edit-touch');
+    if (!button) return;
+
+    row.cells[2].querySelector('.badge').textContent = payload.batch_number;
+    const expiryLabel = row.cells[3].querySelector('span');
+    expiryLabel.textContent = formatStockExpiry(payload.expiry_date);
+    const expiryParts = String(payload.expiry_date || '').match(/^(\d{1,2})[/-](\d{2}|\d{4})$/);
+    if (expiryParts) {
+        const year = Number(expiryParts[2].length === 2 ? `20${expiryParts[2]}` : expiryParts[2]);
+        const month = Number(expiryParts[1]);
+        const expiryEnd = new Date(year, month, 0);
+        const isExpired = expiryEnd < new Date(new Date().setHours(0, 0, 0, 0));
+        expiryLabel.classList.toggle('text-danger', isExpired);
+        expiryLabel.classList.toggle('fw-bold', isExpired);
+    }
+    const factor = Number(button.dataset.factor) || 1;
+    if (payload.mrp !== '' && payload.mrp !== null && payload.mrp !== undefined) {
+        const packMrp = Number(payload.mrp);
+        if (Number.isFinite(packMrp)) {
+            row.cells[5].textContent = `₹${(packMrp / factor).toFixed(2)}`;
+            button.dataset.mrp = payload.mrp;
+        }
+    }
+
+    button.dataset.batchNumber = payload.batch_number;
+    button.dataset.expiry = payload.expiry_date;
+    if (payload.sale_price !== '' && payload.sale_price !== null && payload.sale_price !== undefined) {
+        button.dataset.salePrice = payload.sale_price;
+    }
+}
+
+async function applyPendingStockBatchEdits() {
+    if (!window.OfflineSync || !OfflineSync.getPendingStockBatchUpdates) return;
+    try {
+        const pending = await OfflineSync.getPendingStockBatchUpdates();
+        pending.forEach(applyStockBatchEditToRow);
+    } catch (error) {
+        console.error('Could not restore pending offline stock edits:', error);
+    }
+}
+
 function getCookie(name) {
     let cookieValue = null;
     if (document.cookie && document.cookie !== '') {
@@ -280,7 +353,7 @@ function getCookie(name) {
     return cookieValue;
 }
 
-document.getElementById('editBatchForm').addEventListener('submit', function(e) {
+document.getElementById('editBatchForm').addEventListener('submit', async function(e) {
     e.preventDefault();
     const saveBtn = document.getElementById('saveBatchBtn');
     saveBtn.disabled = true;
@@ -297,6 +370,26 @@ document.getElementById('editBatchForm').addEventListener('submit', function(e) 
 
     const token = getCookie('csrftoken') || '{{ csrf_token }}';
 
+    const saveOffline = async () => {
+        try {
+            if (!window.OfflineSync || !OfflineSync.queueStockBatchUpdate) {
+                throw new Error('Offline save is not available. Please reconnect and try again.');
+            }
+            await OfflineSync.queueStockBatchUpdate(payload);
+            applyStockBatchEditToRow(payload);
+            bootstrap.Modal.getInstance(document.getElementById('editBatchModal'))?.hide();
+        } catch (error) {
+            alert(error.message || 'Could not save this batch edit offline.');
+            saveBtn.disabled = false;
+            saveBtn.innerHTML = 'Save Changes';
+        }
+    };
+
+    if (!navigator.onLine) {
+        await saveOffline();
+        return;
+    }
+
     fetch('/api/stock/update-batch/', {
         method: 'POST',
         headers: {
@@ -308,6 +401,9 @@ document.getElementById('editBatchForm').addEventListener('submit', function(e) 
     .then(async response => {
         const data = await response.json().catch(() => null);
         if (response.ok && data && data.success) {
+            if (window.OfflineSync && OfflineSync.updateCachedStockBatch) {
+                await OfflineSync.updateCachedStockBatch(payload);
+            }
             const modalEl = document.getElementById('editBatchModal');
             const modalInstance = bootstrap.Modal.getInstance(modalEl);
             if (modalInstance) modalInstance.hide();
@@ -319,12 +415,18 @@ document.getElementById('editBatchForm').addEventListener('submit', function(e) 
             saveBtn.innerHTML = 'Save Changes';
         }
     })
-    .catch(err => {
+    .catch(async err => {
         console.error(err);
-        alert('An unexpected error occurred.');
-        saveBtn.disabled = false;
-        saveBtn.innerHTML = 'Save Changes';
+        await saveOffline();
     });
+});
+
+window.addEventListener('offlineSyncReady', applyPendingStockBatchEdits);
+if (window.OfflineSync && OfflineSync.stockUpdateStore) applyPendingStockBatchEdits();
+document.getElementById('editBatchModal').addEventListener('hidden.bs.modal', function() {
+    const saveBtn = document.getElementById('saveBatchBtn');
+    saveBtn.disabled = false;
+    saveBtn.innerHTML = 'Save Changes';
 });
 
 // Silent In-Place AJAX Live Search

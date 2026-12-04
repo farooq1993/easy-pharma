@@ -5,7 +5,7 @@ from django.views.decorators.http import require_http_methods, require_POST
 from django.http import JsonResponse
 from easypharma.models import User, UserPermission, ActivityLog
 from django.contrib import messages
-from easypharma.models.sales import SaleInvoice, Customer, SaleItem, PrescriptionReminder
+from easypharma.models.sales import SaleInvoice, Customer, SaleItem, SalesReturn, PrescriptionReminder
 from easypharma.models.Items import Products
 from django.db.models import Sum, Count, Q, F, DecimalField, ExpressionWrapper, Case, When, Value
 from django.db.models.functions import TruncDate
@@ -611,7 +611,7 @@ def home_view(request):
         messages.warning(request, "No pharmacy linked to your account. Please assign one in Admin.")
     
     tenant_id = request.tenant.id if request.tenant else 0
-    cache_key = f"dashboard_dynamic_context_v9:{tenant_id}:{period}"
+    cache_key = f"dashboard_dynamic_context_v10:{tenant_id}:{period}"
     
     context = cache.get(cache_key)
     if context is None:
@@ -660,10 +660,12 @@ def home_view(request):
         period_revenue = float(sales_qs.aggregate(Sum('total_amount'))['total_amount__sum'] or 0)
         period_transactions = sales_qs.count()
         average_bill_value = round(period_revenue / period_transactions, 2) if period_transactions else 0
-        items_sold = SaleItem.objects.filter(
-            tenant=request.tenant,
-            sale_invoice__in=sales_qs,
-        ).aggregate(total=Sum('quantity'))['total'] or 0
+        sales_return_qs = SalesReturn.objects.filter(tenant=request.tenant) if request.tenant else SalesReturn.objects.none()
+        if period == 'yesterday':
+            sales_return_qs = sales_return_qs.filter(return_at__date=start_date)
+        elif period != 'all':
+            sales_return_qs = sales_return_qs.filter(return_at__date__gte=start_date, return_at__date__lte=today)
+        sales_return_amount = float(sales_return_qs.aggregate(total=Sum('return_amount'))['total'] or 0)
 
         # Dynamic Purchases for active tenant
         from easypharma.models.purchase_invoice import PurchaseInvoice
@@ -1137,7 +1139,8 @@ def home_view(request):
             'total_customers': total_customers,
             'customers_served': customers_served,
             'average_bill_value': average_bill_value,
-            'items_sold': items_sold,
+            'period_transactions': period_transactions,
+            'sales_return_amount': sales_return_amount,
             'sales_growth_str': sales_growth_str,
             'purchase_growth_str': purchase_growth_str,
             'customer_growth_str': customer_growth_str,

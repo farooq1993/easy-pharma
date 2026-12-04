@@ -407,13 +407,14 @@ async function staleWhileRevalidate(request, cacheName) {
 
 async function networkFirstWithTimeout(request, cacheName, timeout) {
   const cache = await caches.open(cacheName);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeout);
     const response = await fetch(request, { signal: controller.signal });
-    clearTimeout(timer);
     if (response.ok) {
-      cache.put(request, response.clone());
+      await cache.put(request, response.clone()).catch(error => {
+        console.warn('[SW v2] Could not cache response:', request.url, error);
+      });
     }
     return response;
   } catch {
@@ -432,5 +433,7 @@ async function networkFirstWithTimeout(request, cacheName, timeout) {
       headers: { 'Content-Type': 'application/json' },
       status: 503
     });
+  } finally {
+    clearTimeout(timer);
   }
 }

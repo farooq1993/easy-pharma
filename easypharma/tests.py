@@ -6,27 +6,29 @@ from django.contrib.auth import get_user_model
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.contrib.sessions.middleware import SessionMiddleware
 from django.core.cache import cache
-from django.test import RequestFactory, TestCase
+from django.test import RequestFactory, SimpleTestCase, TestCase
 from django.test.utils import CaptureQueriesContext
 from django.db import connection
 from django.utils import timezone
 
 import json
-from easypharma.models.Items import ProductTax, Products
+from easypharma.models.Items import DrugCompany, ProductTax, Products
 from easypharma.models.general_setup import GeneralSetup
 from easypharma.models.purchase_invoice import OpeningStock, OpeningStockItem
 from easypharma.models.sales import Customer, SaleInvoice, SaleItem, SalesReturn, SalesReturnItem
 from easypharma.models.doctor import DoctorModel
 from easypharma.models.print_setup import PrintSetup
 from easypharma.models.stock import StockBatch, StockDiscard
-from easypharma.views.reports import DailySaleReportView
+from easypharma.views.reports import DailySaleReportView, _stock_report_cache_version_key
 from easypharma.views.utility import ExpiredStockView, StockMismatchView
-from easypharma.views.purchase import OpeningStockEntryView
+from easypharma.views.purchase import OpeningStockEntryView, UpdateStockBatchView
 from easypharma.views.master import AIProductAutoFillAPI
+from easypharma.views.master import MasterCRUDView
 from easypharma.views.sales import (SalesReturnView, SalesReturnListView, SalesReturnDeleteView,
                                    SalesReturnDetailAPIView, CustomerInvoicesAPIView,
                                    InvoiceItemsAPIView, ProductSalesHistoryAPIView, POSPatientSearchAPI, POSView,
                                    PrintInvoiceView, calculate_sale_summary)
+from easypharma.middleware import RequestLoggingMiddleware
 from tenants.models import Tenant
 
 
@@ -1026,3 +1028,154 @@ class ExpiredStockUtilityTests(TestCase):
         )
 
         self.assertEqual(StockMismatchView()._get_mismatches(self.tenant), [])
+
+
+class RequestLoggingMiddlewareTests(SimpleTestCase):
+    def test_write_body_is_not_read_when_debug_logging_is_disabled(self):
+        class Request:
+            method = 'POST'
+            path = '/save/'
+            tenant = None
+            user = None
+
+            @property
+            def body(self):
+                raise AssertionError('Request body should not be read when debug logging is disabled')
+
+        with patch('easypharma.middleware.logger') as logger:
+            logger.isEnabledFor.return_value = False
+            RequestLoggingMiddleware(lambda request: None).process_view(
+                Request(),
+                lambda: None,
+                (),
+                {},
+            )
+
+        logger.debug.assert_called_once()
+
+
+class UpdateStockBatchViewTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username='batch-edit-tester',
+            user_type='tenant_owner',
+            password='secret123',
+        )
+        self.tenant = Tenant.objects.create(
+            name='Batch Edit Tenant',
+            subdomain='batchedit',
+            pharmacy_name='Batch Edit Pharmacy',
+            address='Test Address',
+            phone='1234567890',
+            city='Test City',
+            license_number='LIC-BATCH-001',
+            owner=self.user,
+        )
+        self.product = Products.objects.create(
+            tenant=self.tenant,
+            product_name='3 WAY CANULA',
+            product_hsn_code='9018',
+            conversion_factor=1,
+        )
+        self.batch = StockBatch.objects.create(
+            tenant=self.tenant,
+            product=self.product,
+            batch_number='OLD-BATCH',
+            expiry_date=timezone.localdate().replace(year=timezone.localdate().year + 1),
+            purchase_price=Decimal('100.00'),
+            mrp=Decimal('150.00'),
+            initial_quantity=20,
+            current_quantity=20,
+        )
+        self.factory = RequestFactory()
+
+    def test_batch_and_mrp_edits_update_stock_and_bump_report_cache_version(self):
+        version_key = _stock_report_cache_version_key(self.tenant.id)
+        cache.set(version_key, 'cached-before-edit', timeout=None)
+        request = self.factory.post(
+            '/api/stock/update-batch/',
+            data=json.dumps({
+                'batch_id': self.batch.id,
+                'batch_number': 'NEW-BATCH',
+                'expiry_date': '05/2028',
+                'mrp': '550.00',
+                'sale_price': '500.00',
+                'current_quantity': '20',
+            }),
+            content_type='application/json',
+        )
+        request.user = self.user
+        request.tenant = self.tenant
+
+        response = UpdateStockBatchView().post(request)
+
+        self.assertEqual(response.status_code, 200, response.content)
+        result = json.loads(response.content)
+        self.assertTrue(result['success'], result.get('error'))
+        self.batch.refresh_from_db()
+        self.assertEqual(self.batch.batch_number, 'NEW-BATCH')
+        self.assertEqual(self.batch.mrp, Decimal('550.00'))
+        self.assertEqual(self.batch.sale_price, Decimal('500.00'))
+        self.assertNotEqual(cache.get(version_key), 'cached-before-edit')
+
+
+class DrugCompanyDeletionTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username='company-delete-tester',
+            user_type='tenant_owner',
+            password='secret123',
+        )
+        self.tenant = Tenant.objects.create(
+            name='Company Delete Tenant',
+            subdomain='companydelete',
+            pharmacy_name='Company Delete Pharmacy',
+            address='Test Address',
+            phone='1234567890',
+            city='Test City',
+            license_number='LIC-COMPANY-001',
+            owner=self.user,
+        )
+        self.company = DrugCompany.objects.create(
+            tenant=self.tenant,
+            company_name='Test Medical Company',
+        )
+        self.product = Products.objects.create(
+            tenant=self.tenant,
+            product_name='Test Product',
+            product_hsn_code='3004',
+            compny_name=self.company,
+        )
+        self.factory = RequestFactory()
+
+    def test_company_delete_is_blocked_when_products_still_use_it(self):
+        request = self.factory.delete(
+            '/masters/drug-company/',
+            data=json.dumps({'id': self.company.id}),
+            content_type='application/json',
+        )
+        request.user = self.user
+        request.tenant = self.tenant
+
+        response = MasterCRUDView().delete(request, 'drug-company')
+
+        self.assertEqual(response.status_code, 409)
+        self.assertIn('linked to 1 product', json.loads(response.content)['error'])
+        self.assertTrue(DrugCompany.objects.filter(id=self.company.id).exists())
+        self.assertTrue(Products.objects.filter(id=self.product.id).exists())
+
+    def test_unreferenced_company_can_be_deleted(self):
+        self.product.compny_name = None
+        self.product.save(update_fields=['compny_name'])
+        request = self.factory.delete(
+            '/masters/drug-company/',
+            data=json.dumps({'id': self.company.id}),
+            content_type='application/json',
+        )
+        request.user = self.user
+        request.tenant = self.tenant
+
+        response = MasterCRUDView().delete(request, 'drug-company')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(DrugCompany.objects.filter(id=self.company.id).exists())

@@ -87,7 +87,10 @@
                                 <span id="duplicateInvoiceText">Invoice number already exists for this supplier!</span>
                             </div>
                         </div>
-                        <div class="col-md-4"><label class="ep-label">Date</label><input type="date" id="purchaseDate" class="ep-input" value="{{ today|date:'Y-m-d' }}"></div>
+                        <div class="col-md-4">
+                            <label class="ep-label">Date</label>
+                            <input type="text" id="purchaseDate" class="ep-input" value="{{ today|date:'d-m-Y' }}" placeholder="dd-mm-yyyy" maxlength="10" inputmode="numeric" autocomplete="off" pattern="\d{2}-\d{2}-\d{4}">
+                        </div>
                     </div>
                 </div>
             </div>
@@ -728,6 +731,6 @@
     };
 </script>
 <script src="{% static 'js/localforage.min.js' %}"></script>
-<script src="{% static 'js/purchase/purchase_entry.js' %}?v=2.2.0"></script>
+<script src="{% static 'js/purchase/purchase_entry.js' %}?v=2.2.1"></script>
 <script src="{% static 'js/purchase/purchase.js' %}?v=2.2.0"></script>
 {% endblock %}
