@@ -426,7 +426,15 @@ function csvConfirmAndLoad() {
     }
 
     document.getElementById('invoiceNumber').value = invNum;
-    if (invDate) document.getElementById('purchaseDate').value = invDate;
+    if (invDate) {
+        const purchaseDateInput = document.getElementById('purchaseDate');
+        if (/^\d{4}-\d{2}-\d{2}/.test(invDate)) {
+            const [year, month, day] = invDate.slice(0, 10).split('-');
+            purchaseDateInput.value = `${day}-${month}-${year}`;
+        } else {
+            purchaseDateInput.value = invDate;
+        }
+    }
     document.getElementById('summaryPaymentMode').value = payMode;
 
     if (typeof checkDuplicateInvoice === 'function') {
@@ -1485,7 +1493,15 @@ function ocrConfirmAndLoad() {
     }
 
     document.getElementById('invoiceNumber').value = invNum;
-    if (invDate) document.getElementById('purchaseDate').value = invDate;
+    if (invDate) {
+        const purchaseDateInput = document.getElementById('purchaseDate');
+        if (/^\d{4}-\d{2}-\d{2}/.test(invDate)) {
+            const [year, month, day] = invDate.slice(0, 10).split('-');
+            purchaseDateInput.value = `${day}-${month}-${year}`;
+        } else {
+            purchaseDateInput.value = invDate;
+        }
+    }
     document.getElementById('summaryPaymentMode').value = payMode;
 
     if (typeof checkDuplicateInvoice === 'function') {

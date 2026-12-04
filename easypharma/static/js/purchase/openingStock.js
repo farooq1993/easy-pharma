@@ -1469,14 +1469,61 @@ function openingOcrFileSelected(input) {
     }
 }
 
-function _openingOcrProcessFiles(files) {
-    _openingOcrSelectedFiles = files.filter(f => f.type.startsWith('image/'));
-    if (_openingOcrSelectedFiles.length === 0) {
+async function _openingOcrCompressImage(file) {
+    if (!file.type.startsWith('image/') || typeof createImageBitmap !== 'function') {
+        return file;
+    }
+
+    try {
+        const bitmap = await createImageBitmap(file);
+        const maxDimension = 1600;
+        const scale = Math.min(1, maxDimension / Math.max(bitmap.width, bitmap.height));
+        const width = Math.max(1, Math.round(bitmap.width * scale));
+        const height = Math.max(1, Math.round(bitmap.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        canvas.getContext('2d').drawImage(bitmap, 0, 0, width, height);
+        bitmap.close();
+
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.72));
+        if (!blob) return file;
+
+        const baseName = file.name.replace(/\.[^.]+$/, '') || 'opening-stock';
+        return new File([blob], baseName + '.jpg', {
+            type: 'image/jpeg',
+            lastModified: file.lastModified
+        });
+    } catch (error) {
+        return file;
+    }
+}
+
+async function _openingOcrProcessFiles(files) {
+    const imageFiles = files.filter(f => f.type.startsWith('image/'));
+    if (imageFiles.length === 0) {
         showToast('Please select valid image files (JPG, PNG, etc.)', 'error');
         return;
     }
 
     const container = document.getElementById('openingOcrSelectedFile');
+    if (container) {
+        container.innerHTML = '<div class="text-muted"><i class="fas fa-spinner fa-spin me-2"></i>Preparing images...</div>';
+        container.classList.remove('d-none');
+    }
+
+    _openingOcrSelectedFiles = await Promise.all(imageFiles.map(_openingOcrCompressImage));
+
+    const totalBytes = _openingOcrSelectedFiles.reduce((sum, file) => sum + file.size, 0);
+    if (totalBytes > 8 * 1024 * 1024) {
+        _openingOcrSelectedFiles = [];
+        if (container) container.classList.add('d-none');
+        showToast('The selected images are too large. Please select fewer or smaller images.', 'error');
+        const parseBtn = document.getElementById('openingOcrParseBtn');
+        if (parseBtn) parseBtn.disabled = true;
+        return;
+    }
+
     if (container) {
         let html = '<div class="d-flex flex-wrap gap-2">';
         _openingOcrSelectedFiles.forEach((file) => {
@@ -1532,6 +1579,9 @@ async function submitOpeningOcrParse() {
         } catch (e) {
             if (response.status === 504) {
                 throw new Error('Scan request timed out on server (504). Please try uploading a single page or clearer image.');
+            }
+            if (response.status === 413) {
+                throw new Error('The upload was rejected as too large (413). Please select fewer or smaller images.');
             }
             throw new Error(`Server error (${response.status}): Could not process OCR.`);
         }

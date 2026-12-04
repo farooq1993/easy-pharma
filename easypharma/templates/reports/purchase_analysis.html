@@ -328,7 +328,7 @@ thead.sticky-top th { position: sticky; top: 0; z-index: 1; }
 </style>
 
 <!-- ── Chart.js ────────────────────────────────────────────────────── -->
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script src="{% static 'vendor/chartjs/chart.umd.js' %}"></script>
 <script>
 const supplierLabels = {{ supplier_labels|safe }};
 const supplierValues = {{ supplier_values|safe }};

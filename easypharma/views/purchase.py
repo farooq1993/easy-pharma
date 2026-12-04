@@ -109,13 +109,18 @@ class PurchaseEntryView(LoginRequiredMixin,View):
             if purchase_date_str:
                 from easypharma.utility.fy_helper import is_date_in_locked_fy
                 try:
-                    p_date = datetime.strptime(str(purchase_date_str).split('T')[0], '%Y-%m-%d').date()
+                    raw_purchase_date = str(purchase_date_str).split('T')[0].strip()
+                    if re.match(r'^\d{2}-\d{2}-\d{4}$', raw_purchase_date):
+                        p_date = datetime.strptime(raw_purchase_date, '%d-%m-%Y').date()
+                        data['purchase_date'] = p_date.strftime('%Y-%m-%d')
+                    else:
+                        p_date = datetime.strptime(raw_purchase_date, '%Y-%m-%d').date()
                     if is_date_in_locked_fy(request.tenant, p_date):
                         return JsonResponse({
                             'error': f'Financial Year for purchase date {p_date.strftime("%d-%b-%Y")} is LOCKED (Frozen). No entries allowed.'
                         }, status=400)
                 except ValueError:
-                    pass
+                    return JsonResponse({'error': 'Invalid purchase date. Use dd-mm-yyyy format.'}, status=400)
 
             invoice_id = invoice_id or data.get('id') or data.get('invoice_id')
             with transaction.atomic():
@@ -1981,13 +1986,16 @@ class UpdateStockBatchView(LoginRequiredMixin, View):
             from easypharma.models.purchase_invoice import PurchaseItem
             from easypharma.models.sales import SaleItem
             from easypharma.views.reports import invalidate_stock_cache, invalidate_daily_sale_cache
+            from easypharma.views.sales import invalidate_pos_cache
             
             with transaction.atomic():
                 batch = get_object_or_404(StockBatch, id=batch_id, tenant=request.tenant)
                 old_batch_number = batch.batch_number
                 old_expiry_date = batch.expiry_date
+                message = 'Batch details updated successfully'
                 
                 # Check if new batch number exists for the same product in another record
+                existing_batch = None
                 if old_batch_number != new_batch_number:
                     existing_batch = StockBatch.objects.filter(
                         tenant=request.tenant,
@@ -2007,44 +2015,20 @@ class UpdateStockBatchView(LoginRequiredMixin, View):
                         if new_sale_price is not None and str(new_sale_price).strip() != '':
                             existing_batch.sale_price = Decimal(str(new_sale_price))
                         existing_batch.save()
-
-                        # Update PurchaseItem & SaleItem records
-                        PurchaseItem.objects.filter(
-                            purchase_invoice__tenant=request.tenant,
-                            product=batch.product,
-                            batch_number=old_batch_number,
-                            expiry_date=old_expiry_date
-                        ).update(
-                            batch_number=new_batch_number,
-                            expiry_date=new_expiry_date
-                        )
-                        SaleItem.objects.filter(
-                            sale_invoice__tenant=request.tenant,
-                            product=batch.product,
-                            batch_number=old_batch_number,
-                            expiry_date=old_expiry_date
-                        ).update(
-                            batch_number=new_batch_number,
-                            expiry_date=new_expiry_date
-                        )
-
                         batch.delete()
-                        invalidate_stock_cache(request.tenant.id)
-                        invalidate_daily_sale_cache(request.tenant.id)
-                        return JsonResponse({'success': True, 'message': 'Batch merged and updated successfully'})
-
-                # Normal update of StockBatch
-                batch.batch_number = new_batch_number
-                batch.expiry_date = new_expiry_date
-                if new_mrp is not None and str(new_mrp).strip() != '':
-                    batch.mrp = Decimal(str(new_mrp))
-                if new_sale_price is not None and str(new_sale_price).strip() != '':
-                    batch.sale_price = Decimal(str(new_sale_price))
-                if new_quantity is not None and str(new_quantity).strip() != '':
-                    batch.current_quantity = int(new_quantity)
-                batch.save()
+                        message = 'Batch merged and updated successfully'
+                if existing_batch is None:
+                    batch.batch_number = new_batch_number
+                    batch.expiry_date = new_expiry_date
+                    if new_mrp is not None and str(new_mrp).strip() != '':
+                        batch.mrp = Decimal(str(new_mrp))
+                    if new_sale_price is not None and str(new_sale_price).strip() != '':
+                        batch.sale_price = Decimal(str(new_sale_price))
+                    if new_quantity is not None and str(new_quantity).strip() != '':
+                        batch.current_quantity = int(new_quantity)
+                    batch.save()
                 
-                # Update PurchaseItem records matching this product, old batch, and old expiry
+                # Keep invoice references aligned with the renamed batch.
                 PurchaseItem.objects.filter(
                     purchase_invoice__tenant=request.tenant,
                     product=batch.product,
@@ -2054,8 +2038,6 @@ class UpdateStockBatchView(LoginRequiredMixin, View):
                     batch_number=new_batch_number,
                     expiry_date=new_expiry_date
                 )
-                
-                # Update SaleItem records matching this product, old batch, and old expiry
                 SaleItem.objects.filter(
                     sale_invoice__tenant=request.tenant,
                     product=batch.product,
@@ -2065,17 +2047,13 @@ class UpdateStockBatchView(LoginRequiredMixin, View):
                     batch_number=new_batch_number,
                     expiry_date=new_expiry_date
                 )
-                
-                # Invalidate report and POS caches
-                invalidate_stock_cache(request.tenant.id)
-                invalidate_daily_sale_cache(request.tenant.id)
-                try:
-                    from easypharma.views.sales import invalidate_pos_cache
-                    invalidate_pos_cache(request.tenant.id)
-                except Exception:
-                    pass
-                
-            return JsonResponse({'success': True, 'message': 'Batch details updated successfully'})
+
+            # Invalidate only after commit so a concurrent report cannot cache old data
+            # under the new stock-report cache version.
+            invalidate_stock_cache(request.tenant.id)
+            invalidate_daily_sale_cache(request.tenant.id)
+            invalidate_pos_cache(request.tenant.id)
+            return JsonResponse({'success': True, 'message': message})
         except Exception as e:
             return JsonResponse({'success': False, 'error': str(e)}, status=400)
 

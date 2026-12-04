@@ -4,6 +4,8 @@ from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib import messages
 from django.http import JsonResponse, Http404
 import json
+from django.db import IntegrityError, transaction
+from django.db.models.deletion import ProtectedError
 from django.core.paginator import Paginator
 from django.apps import apps
 from django.db.models import Q
@@ -70,7 +72,8 @@ class MasterCRUDView(LoginRequiredMixin,View):
                 {'name': 'phone', 'label': 'Phone Number', 'type': 'text'},
                 {'name': 'license_number', 'label': 'License Number (DL)', 'type': 'text'},
                 {'name': 'gst_number', 'label': 'GST Number', 'type': 'text'},
-                {'name': 'address', 'label': 'Address', 'type': 'text'}
+                {'name': 'address', 'label': 'Address', 'type': 'text'},
+                {'name': 'food_lic', 'label': 'Food License', 'type': 'text'}
             ],
         }
         return {
@@ -222,12 +225,40 @@ class MasterCRUDView(LoginRequiredMixin,View):
                 item = request.tenant
                 if item.id != data.get('id'):
                     return JsonResponse({'error': 'Invalid tenant id'}, status=400)
+            elif master_type == 'drug-company':
+                with transaction.atomic():
+                    item = get_object_or_404(
+                        model.objects.select_for_update(),
+                        id=data.get('id'),
+                        tenant=request.tenant,
+                    )
+                    linked_product_count = Products.objects.filter(compny_name_id=item.id).count()
+                    if linked_product_count:
+                        noun = 'product' if linked_product_count == 1 else 'products'
+                        return JsonResponse({
+                            'error': (
+                                f"Cannot delete {item.company_name}: it is linked to "
+                                f"{linked_product_count} {noun}. Reassign or remove the company "
+                                "from those products first."
+                            )
+                        }, status=409)
+                    item.delete()
             else:
                 item = get_object_or_404(model, id=data.get('id'), tenant=request.tenant)
-            item.delete()
+                item.delete()
             return JsonResponse({'success': True})
         except Http404:
             return JsonResponse({'success': True, 'message': 'Record already deleted'})
+        except ProtectedError:
+            return JsonResponse({
+                'error': 'This record is still used by other data and cannot be deleted.'
+            }, status=409)
+        except IntegrityError:
+            if master_type == 'drug-company':
+                return JsonResponse({
+                    'error': 'This company is still linked to products and cannot be deleted.'
+                }, status=409)
+            return JsonResponse({'error': 'This record is still in use and cannot be deleted.'}, status=409)
         except Exception as e:
             return JsonResponse({'error': str(e)}, status=400)
 

@@ -64,6 +64,7 @@
                             {% elif field.name == 'license_number' %}<i class="fas fa-id-card me-1 text-info"></i>
                             {% elif field.name == 'gst_number' %}<i class="fas fa-file-invoice me-1 text-warning"></i>
                             {% elif field.name == 'address' %}<i class="fas fa-map-marker-alt me-1 text-danger"></i>
+                            {% elif field.name == 'food_lic' %}<i class="fas fa-map-marker-alt me-1 text-danger"></i>
                             {% endif %}
                             {{ field.label }}
                         </label>
@@ -258,10 +259,11 @@ async function deleteItem(id) {
         body: JSON.stringify({ id: id })
     });
 
+    const result = await response.json().catch(() => ({}));
     if (response.ok) {
         document.getElementById(`row-${id}`).remove();
     } else {
-        alert('Failed to delete record');
+        alert(result.error || 'Failed to delete record');
     }
 }
 </script>

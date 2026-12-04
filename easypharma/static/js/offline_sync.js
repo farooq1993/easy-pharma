@@ -14,10 +14,10 @@
 
 // Report pages that get offline cached-data support
 const OFFLINE_REPORT_PATHS = [
-    '/reports/daily-sale/',
+    '/reports/daily-sales/',
     '/reports/stock/',
     '/reports/profit/',
-    '/reports/schedule-h1/',
+    '/reports/schedule-h1-daily/',
     '/reports/schedule-h1-purchase/',
     '/reports/schedule-h/',
     '/reports/half-yearly/',
@@ -47,6 +47,10 @@ const OfflineSync = {
         this.masterStore   = localforage.createInstance({ name: 'ep_masters' });
         this.productCache  = localforage.createInstance({ name: 'ep_product_cache' });
         this.masterData    = localforage.createInstance({ name: 'ep_master_data' }); // suppliers, types, taxes
+        const tenantStoreSuffix = String(this.getTenantId() || 'default').replace(/[^a-zA-Z0-9_-]/g, '_');
+        this.stockUpdateStore = localforage.createInstance({ name: `ep_stock_updates_${tenantStoreSuffix}` });
+        this.pendingStockEdits = localforage.createInstance({ name: `ep_stock_edits_${tenantStoreSuffix}` });
+        window.dispatchEvent(new Event('offlineSyncReady'));
 
         // ── Offline status tracking ──
         this._offlineSeq = 0;
@@ -70,6 +74,7 @@ const OfflineSync = {
         // ── Preload product catalog and master data ──
         this.preloadProductCache();
         this.preloadMasterData();
+        this.preloadOfflineCoreReports();
 
         // ── Periodic sync every 45 seconds ──
         setInterval(() => {
@@ -90,7 +95,7 @@ const OfflineSync = {
         `;
         banner.innerHTML = `
             <i class="bi bi-wifi-off me-2"></i>
-            You are offline — Bills & entries will be saved locally and auto-synced when back online.
+            You are offline — Bills, entries & stock edits will be saved locally and auto-synced when back online.
             <span id="ep-offline-queue-count" class="ms-2 badge bg-dark"></span>
         `;
         document.body.prepend(banner);
@@ -113,7 +118,8 @@ const OfflineSync = {
             const sKeys = await this.salesStore.keys();
             const pKeys = await this.purchaseStore.keys();
             const mKeys = await this.masterStore.keys();
-            const total = sKeys.length + pKeys.length + mKeys.length;
+            const stockKeys = this.stockUpdateStore ? await this.stockUpdateStore.keys() : [];
+            const total = sKeys.length + pKeys.length + mKeys.length + stockKeys.length;
             if (total > 0) {
                 el.textContent = `${total} pending`;
                 el.style.display = 'inline-block';
@@ -325,6 +331,49 @@ const OfflineSync = {
         }
     },
 
+    async preloadOfflineCoreReports() {
+        if (!navigator.onLine || !('serviceWorker' in navigator) || !('caches' in window)) return;
+        if (!navigator.serviceWorker.controller) {
+            navigator.serviceWorker.addEventListener('controllerchange', () => {
+                this.preloadOfflineCoreReports();
+            }, { once: true });
+            return;
+        }
+
+        const urls = [
+            '/reports/stock/',
+            '/reports/daily-sales/',
+            '/reports/schedule-h1-daily/'
+        ];
+
+        try {
+            const cacheNames = (await caches.keys()).filter(name => name.startsWith('ep-pages-'));
+            const pageCaches = await Promise.all(cacheNames.map(name => caches.open(name)));
+            await Promise.all(urls.map(async url => {
+                const cached = await Promise.all(pageCaches.map(cache => cache.match(url)));
+                if (cached.some(Boolean)) return;
+
+                try {
+                    const response = await fetch(url, {
+                        credentials: 'same-origin',
+                        headers: { 'Accept': 'text/html' }
+                    });
+                    if (!response.ok) {
+                        console.warn(`[OfflineSync] Report page preload failed (${response.status}):`, url);
+                    } else {
+                        const timestamps = JSON.parse(localStorage.getItem('ep_report_last_fetch') || '{}');
+                        timestamps[url] = { time: Date.now(), label: url };
+                        localStorage.setItem('ep_report_last_fetch', JSON.stringify(timestamps));
+                    }
+                } catch (error) {
+                    console.warn(`[OfflineSync] Could not cache report page ${url}:`, error);
+                }
+            }));
+        } catch (error) {
+            console.warn('[OfflineSync] Could not preload offline reports:', error);
+        }
+    },
+
     // ─── Offline Product Search ───────────────────────────────────────
     /**
      * Searches locally cached products when offline.
@@ -466,6 +515,108 @@ const OfflineSync = {
         return id;
     },
 
+    async queueStockBatchUpdate(payload) {
+        if (!this.stockUpdateStore || !this.pendingStockEdits) {
+            throw new Error('Offline stock editing is not ready yet. Please try again.');
+        }
+
+        const batchId = String(payload.batch_id);
+        const request = {
+            id: batchId,
+            url: '/api/stock/update-batch/',
+            payload,
+            timestamp: new Date().toISOString()
+        };
+        await this.pendingStockEdits.setItem(batchId, payload);
+        try {
+            await this.stockUpdateStore.setItem(batchId, request);
+        } catch (error) {
+            await this.pendingStockEdits.removeItem(batchId);
+            throw error;
+        }
+        await this.updateCachedStockBatch(payload);
+        this.showToast('Batch changes saved offline and will sync when online.', 'success');
+        this._updateQueueCount();
+    },
+
+    async getPendingStockBatchUpdates() {
+        if (!this.pendingStockEdits) return [];
+        const keys = await this.pendingStockEdits.keys();
+        const updates = await Promise.all(keys.map(key => this.pendingStockEdits.getItem(key)));
+        return updates.filter(Boolean);
+    },
+
+    async updateCachedStockBatch(payload) {
+        const expiryInput = String(payload.expiry_date || '').trim();
+        let cachedExpiry = expiryInput;
+        let match = expiryInput.match(/^(\d{1,2})[/-](\d{2}|\d{4})$/);
+        if (match) {
+            const year = match[2].length === 2 ? `20${match[2]}` : match[2];
+            cachedExpiry = `${year}-${match[1].padStart(2, '0')}-01`;
+        } else {
+            match = expiryInput.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+            if (match) cachedExpiry = `${match[3]}-${match[2].padStart(2, '0')}-${match[1].padStart(2, '0')}`;
+            else if (/^\d{8}$/.test(expiryInput)) {
+                cachedExpiry = `${expiryInput.slice(4)}-${expiryInput.slice(2, 4)}-${expiryInput.slice(0, 2)}`;
+            }
+        }
+
+        const updateProducts = products => {
+            if (!Array.isArray(products)) return products;
+            for (const product of products) {
+                for (const batch of product.batches || []) {
+                    if (String(batch.batch_id || batch.id) !== String(payload.batch_id)) continue;
+                    batch.batch_no = payload.batch_number;
+                    batch.batch_number = payload.batch_number;
+                    batch.expiry = cachedExpiry;
+                    batch.expiry_date = cachedExpiry;
+                    if (payload.mrp !== '' && payload.mrp !== null && payload.mrp !== undefined) {
+                        batch.mrp_pack = Number(payload.mrp) || 0;
+                        batch.mrp = Number(payload.mrp) || 0;
+                    }
+                    if (payload.sale_price !== '' && payload.sale_price !== null && payload.sale_price !== undefined) {
+                        batch.price = Number(payload.sale_price) || 0;
+                        batch.sale_price = Number(payload.sale_price) || 0;
+                    }
+                }
+            }
+            return products;
+        };
+
+        if (this.productCache) {
+            try {
+                for (const key of ['pos_products', 'all_products']) {
+                    const products = await this.productCache.getItem(key);
+                    if (Array.isArray(products)) await this.productCache.setItem(key, updateProducts(products));
+                }
+            } catch (error) {
+                console.warn('[OfflineSync] Could not update IndexedDB stock cache:', error);
+            }
+        }
+
+        const localKeys = [this.getTenantKey('ep_pos_products_cache'), 'ep_pos_products_cache'];
+        for (const localKey of new Set(localKeys)) {
+            try {
+                const raw = localStorage.getItem(localKey);
+                if (raw) localStorage.setItem(localKey, JSON.stringify(updateProducts(JSON.parse(raw))));
+            } catch (error) {
+                console.warn('[OfflineSync] Could not update cached stock batch:', error);
+            }
+        }
+        if (Array.isArray(window._posProductMemoryStore)) {
+            updateProducts(window._posProductMemoryStore);
+        }
+    },
+
+    async clearPendingStockBatchUpdate(payload) {
+        const batchId = String(payload.batch_id);
+        if (!this.pendingStockEdits) return;
+        const latestEdit = await this.pendingStockEdits.getItem(batchId);
+        if (JSON.stringify(latestEdit) === JSON.stringify(payload)) {
+            await this.pendingStockEdits.removeItem(batchId);
+        }
+    },
+
     // ─── Process Queue ────────────────────────────────────────────────
     async processQueue(store, csrfToken) {
         if (!navigator.onLine || !store) return;
@@ -494,7 +645,16 @@ const OfflineSync = {
                 try { result = await response.json(); } catch (e) {}
 
                 if (response.ok || response.status === 200 || response.status === 201 || result.success) {
+                    if (store === this.stockUpdateStore) {
+                        const latestRequest = await store.getItem(key);
+                        if (latestRequest && JSON.stringify(latestRequest.payload) !== JSON.stringify(reqData.payload)) {
+                            continue;
+                        }
+                    }
                     await store.removeItem(key);
+                    if (store === this.stockUpdateStore) {
+                        await this.clearPendingStockBatchUpdate(reqData.payload);
+                    }
                 } else {
                     console.warn('[OfflineSync] Server rejected:', result);
                 }
@@ -592,6 +752,7 @@ const OfflineSync = {
         await this.processQueue(this.masterStore, csrfToken);
         await this.processQueue(this.purchaseStore, csrfToken);
         await this.processQueue(this.salesStore, csrfToken);
+        await this.processQueue(this.stockUpdateStore, csrfToken);
         this._updateQueueCount();
 
         // After sync, refresh product cache if it's old

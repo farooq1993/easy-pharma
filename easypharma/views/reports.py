@@ -1,5 +1,6 @@
 import logging
 import json as json_module
+import uuid
 from django.core.cache import cache
 from django.db.models import Prefetch
 from django.views import View
@@ -121,10 +122,12 @@ class StockReportView(LoginRequiredMixin,View):
         page_number = request.GET.get('page', 1)
         
         base_cache_key = _stock_report_cache_key(request.tenant.id)
-        cache_key = f"{base_cache_key}:{schedule_filter}:{filter_param}:{search_query}:{batch_filter}:{product_filter}:{page_number}"
+        use_report_cache = _stock_report_cache_enabled()
+        cache_version = cache.get(_stock_report_cache_version_key(request.tenant.id), '0') if use_report_cache else 'uncached'
+        cache_key = f"{base_cache_key}:{cache_version}:{schedule_filter}:{filter_param}:{search_query}:{batch_filter}:{product_filter}:{page_number}"
 
         # ── Try cache first (skip for PDF to always get fresh data) ──
-        if not is_pdf:
+        if not is_pdf and use_report_cache:
             cached_ctx = cache.get(cache_key)
             if cached_ctx is not None:
                 logger.debug('StockReportView cache HIT tenant=%s filter=%s search=%s', request.tenant.id, schedule_filter, search_query)
@@ -260,7 +263,7 @@ class StockReportView(LoginRequiredMixin,View):
             'product_filter': product_filter,
         }
 
-        if not is_pdf:
+        if not is_pdf and use_report_cache:
             cache.set(cache_key, context, STOCK_REPORT_CACHE_TIMEOUT)
         
         if is_pdf:
@@ -918,17 +921,22 @@ def _stock_report_cache_key(tenant_id):
     return f"stock_report:{tenant_id}"
 
 
+def _stock_report_cache_version_key(tenant_id):
+    return f"{_stock_report_cache_key(tenant_id)}:version"
+
+
+def _stock_report_cache_enabled():
+    backend = settings.CACHES.get('default', {}).get('BACKEND', '')
+    return not backend.endswith('LocMemCache')
+
+
 def _daily_sale_cache_key(tenant_id, date_str, schedule, user_id='all'):
     return f"daily_sale:{tenant_id}:{date_str}:{schedule}:{user_id}"
 
 
 def invalidate_stock_cache(tenant_id):
     """Call after any purchase is saved or stock is modified."""
-    cache.delete(_stock_report_cache_key(tenant_id))
-    # Clear all combination filter cache keys
-    for sched in ['', 'H1']:
-        for filt in ['', 'near_expiry']:
-            cache.delete(f"{_stock_report_cache_key(tenant_id)}:{sched}:{filt}")
+    cache.set(_stock_report_cache_version_key(tenant_id), uuid.uuid4().hex, timeout=None)
 
 
 def invalidate_daily_sale_cache(tenant_id, date_str=None):
