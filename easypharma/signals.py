@@ -81,13 +81,29 @@ def _invalidate_on_purchase(instance, **kwargs):
 
 # ── Product Master — cache invalidate on change ──────────────────────────────
 def _invalidate_on_product(instance, **kwargs):
-    """Clear stock and daily sale cache when a product is modified/deleted (e.g. schedule changes)."""
+    """Clear stock, master search, and daily sale cache when a product is modified/deleted."""
     try:
         from easypharma.views.reports import invalidate_stock_cache, invalidate_daily_sale_cache
+        from easypharma.views.master import invalidate_master_search_cache
+        from easypharma.views.sales import invalidate_pos_cache
         invalidate_stock_cache(instance.tenant_id)
         invalidate_daily_sale_cache(instance.tenant_id)
+        if instance.tenant_id:
+            invalidate_master_search_cache(instance.tenant_id)
+            invalidate_pos_cache(instance.tenant_id)
     except Exception as e:
         logger.warning('Cache invalidation failed (product): %s', e)
+
+
+def _invalidate_on_general_setup(instance, **kwargs):
+    """Clear POS search cache when GeneralSetup (e.g., sale_type) changes."""
+    if not instance.tenant_id:
+        return
+    try:
+        from easypharma.views.sales import invalidate_pos_cache
+        invalidate_pos_cache(instance.tenant_id)
+    except Exception as e:
+        logger.warning('Cache invalidation failed (general_setup): %s', e)
 
 
 # ── User — auto-create UserPermission when a tenant user is saved ─────────────
@@ -163,6 +179,7 @@ def register_signals():
     from easypharma.models.Items import Products
     from easypharma.models.sales import Customer, SalesReturn, PrescriptionReminder
     from easypharma.models.stock import StockBatch
+    from easypharma.models.general_setup import GeneralSetup
 
     post_save.connect(_invalidate_on_sale,     sender=SaleInvoice,     weak=False)
     post_delete.connect(_invalidate_on_sale,   sender=SaleInvoice,     weak=False)
@@ -170,6 +187,7 @@ def register_signals():
     post_delete.connect(_invalidate_on_purchase, sender=PurchaseInvoice, weak=False)
     post_save.connect(_invalidate_on_product, sender=Products, weak=False)
     post_delete.connect(_invalidate_on_product, sender=Products, weak=False)
+    post_save.connect(_invalidate_on_general_setup, sender=GeneralSetup, weak=False)
 
     dashboard_models = (
         SaleInvoice,

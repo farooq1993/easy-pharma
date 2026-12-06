@@ -39,15 +39,9 @@ class TenantMiddleware:
         
         # Method 3: User's default tenant (if user is logged in)
         if hasattr(request, 'user') and request.user.is_authenticated:
-            # Check user's direct tenant link
-            if hasattr(request.user, 'tenant') and request.user.tenant:
+            # Check user's direct tenant link without redundant DB query when unset
+            if getattr(request.user, 'tenant_id', None):
                 return request.user.tenant
-            
-            # Fallback: Query DB directly to bypass any session caching
-            from easypharma.models import User
-            db_user = User.objects.filter(id=request.user.id).select_related('tenant').first()
-            if db_user and db_user.tenant:
-                return db_user.tenant
         
         # Method 4: Session (user previously selected tenant)
         tenant_id = request.session.get('tenant_id')
@@ -63,14 +57,15 @@ class TenantMiddleware:
         """Set tenant context for the current user"""
         from easypharma.models import User
         
-        if tenant and request.user.tenant != tenant:
+        if tenant and getattr(request.user, 'tenant_id', None) != tenant.id:
             # Update user's tenant context if needed
             if request.user.user_type in ['admin', 'tenant_owner', 'pharmacist', 'employee']:
                 request.user.tenant = tenant
                 User.objects.filter(pk=request.user.pk).update(tenant=tenant)
         
-        # Store tenant in session for future requests
+        # Store tenant in session only when changed to avoid unnecessary session saves
         if tenant:
-            request.session['tenant_id'] = tenant.id
+            if request.session.get('tenant_id') != tenant.id:
+                request.session['tenant_id'] = tenant.id
         elif 'tenant_id' in request.session:
             del request.session['tenant_id']

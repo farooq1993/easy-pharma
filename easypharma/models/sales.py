@@ -44,6 +44,9 @@ class SaleInvoice(TenantAwareModel):
                 name='saleinvoice_tenant_number_uniq',
             ),
         ]
+        indexes = [
+            models.Index(fields=['tenant', 'created_at'], name='saleinv_tenant_created_idx'),
+        ]
 
 class SaleItem(TenantAwareModel):
     sale_invoice = models.ForeignKey(SaleInvoice, on_delete=models.CASCADE, related_name='items')
@@ -111,6 +114,11 @@ class SalesReturn(TenantAwareModel):
 
     def __str__(self):
         return self.return_inv_no
+
+    class Meta:
+        indexes = [
+            models.Index(fields=['tenant', 'return_at'], name='saleret_tenant_ret_idx'),
+        ]
 
 
 class SalesReturnItem(TenantAwareModel):

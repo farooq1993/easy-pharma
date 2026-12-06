@@ -1,56 +1,39 @@
+import threading
 from django.conf import settings
 
+
 class TenantRouter:
+    _tenant_models = {
+        'DrugCompany', 'ProductType', 'ProductSchedule',
+        'ProductTax', 'ProductContent', 'Products'
+    }
+    _shared_models = {'User', 'Tenant', 'SystemSetting', 'Group', 'Permission', 'ContentType', 'Session'}
+
     def _is_tenant_model(self, model):
-        """Check if model is tenant-aware"""
-        # Models that should use tenant-specific database
-        tenant_models = [
-            'DrugCompany', 'ProductType', 'ProductSchedule', 
-            'ProductTax', 'ProductContent', 'Products'
-        ]
-        
-        # Check if model inherits from TenantAwareModel
-        try:
-            from tenants.models import TenantAwareModel
-            if issubclass(model, TenantAwareModel):
-                return True
-        except:
-            pass
-        
-        return model.__name__ in tenant_models
+        """Check if model is tenant-aware."""
+        if model.__name__ in self._tenant_models:
+            return True
+        from tenants.models import TenantAwareModel
+        return issubclass(model, TenantAwareModel)
 
     def _is_shared_model(self, model):
-        """Check if model is shared across all tenants"""
-        # Models that should use main database
-        shared_models = ['User', 'Tenant', 'SystemSetting', 'Group', 'Permission', 'ContentType', 'Session']
-        
-        # Check if model inherits from SharedModel (but not TenantAwareModel)
-        try:
-            from tenants.models import SharedModel, TenantAwareModel
-            if issubclass(model, SharedModel) and not issubclass(model, TenantAwareModel):
-                return True
-        except:
-            pass
-        
-        return model.__name__ in shared_models
+        """Check if model is shared across all tenants."""
+        if model.__name__ in self._shared_models:
+            return True
+        from tenants.models import SharedModel, TenantAwareModel
+        return issubclass(model, SharedModel) and not issubclass(model, TenantAwareModel)
 
     def db_for_read(self, model, **hints):
-        if self._is_tenant_model(model):
-            # Route to tenant-specific database
-            import threading
-            for thread in threading.enumerate():
-                if hasattr(thread, 'request') and hasattr(thread.request, 'tenant'):
-                    tenant = thread.request.tenant
-                    if tenant:
-                        if settings.ON_RAILWAY:
-                            return tenant.database_name
-                        else:
-                            return 'default'  # SQLite uses same DB with tenant filtering
+        if settings.ON_RAILWAY and self._is_tenant_model(model):
+            req = getattr(threading.current_thread(), 'request', None)
+            tenant = getattr(req, 'tenant', None) if req is not None else None
+            if tenant and tenant.database_name in settings.DATABASES:
+                return tenant.database_name
             return 'default'
-        
-        elif self._is_shared_model(model):
-            return 'default'  # Shared models use main database
-        
+
+        if self._is_shared_model(model):
+            return 'default'
+
         return 'default'
 
     def db_for_write(self, model, **hints):

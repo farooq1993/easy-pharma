@@ -80,6 +80,11 @@ class PurchaseInvoice(TenantAwareModel):
     def __str__(self):
         return f"Purchase INV: {self.invoice_number} from {self.supplier}"
 
+    class Meta:
+        indexes = [
+            models.Index(fields=['tenant', 'purchase_date'], name='purchinv_tenant_date_idx'),
+        ]
+
 class PurchaseItem(TenantAwareModel):
     purchase_invoice = models.ForeignKey(PurchaseInvoice, on_delete=models.CASCADE, related_name='items')
     product = models.ForeignKey(Products, on_delete=models.CASCADE)

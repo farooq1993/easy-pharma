@@ -1116,14 +1116,15 @@ class ProductSearchAPI(LoginRequiredMixin,View):
         tb_part = ":tb1" if tenant_batches_only else ""
         cache_key = f"{self._cache_key(tenant_id, query)}{lim_part}{tb_part}"
 
-        setup = GeneralSetup.objects.filter(tenant_id=tenant_id).first()
-        sale_type = setup.sale_type if setup else 'unit'
         nocache = request.GET.get('nocache') == '1'
         if not nocache:
             # ── Cache hit: return instantly without touching DB ──
             cached = cache.get(cache_key)
             if cached is not None:
                 return JsonResponse(cached, safe=False)
+
+        setup = GeneralSetup.objects.filter(tenant_id=tenant_id).only('sale_type').first()
+        sale_type = setup.sale_type if setup else 'unit'
 
         from easypharma.models.stock import StockBatch
         from django.db.models import Exists, OuterRef, Prefetch

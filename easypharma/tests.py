@@ -1423,3 +1423,148 @@ class SaleInvoiceTenantUniquenessTests(TestCase):
                     user=self.user_one,
                     invoice_number=shared_number,
                 )
+
+
+class DashboardPerformanceAndMetricsTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.user = get_user_model().objects.create_user(
+            username='dash-perf-owner',
+            user_type='tenant_owner',
+            password='secret123',
+        )
+        self.tenant = Tenant.objects.create(
+            name='Dash Perf Tenant',
+            subdomain='dashperf',
+            pharmacy_name='Dash Perf Pharmacy',
+            address='Test Address',
+            phone='1234567890',
+            city='Test City',
+            license_number='LIC-DASH-001',
+            owner=self.user,
+        )
+        self.user.tenant = self.tenant
+        self.user.save(update_fields=['tenant'])
+
+        self.product = Products.objects.create(
+            tenant=self.tenant,
+            product_name='Paracetamol 500',
+            product_hsn_code='3004',
+            conversion_factor=10,
+        )
+        self.supplier = Supplier.objects.create(
+            tenant=self.tenant,
+            name='MedSupply Co',
+            phone='9999999999',
+        )
+        StockBatch.objects.create(
+            tenant=self.tenant,
+            product=self.product,
+            batch_number='BATCH-1',
+            expiry_date=timezone.localdate() + timedelta(days=20),
+            purchase_price=Decimal('50.00'),
+            mrp=Decimal('100.00'),
+            sale_price=Decimal('90.00'),
+            initial_quantity=20,
+            current_quantity=15,
+        )
+        invoice = SaleInvoice.objects.create(
+            tenant=self.tenant,
+            user=self.user,
+            invoice_number='INV-DASH-1',
+            patient_name='Aarav',
+            total_amount=Decimal('250.00'),
+            paid_amount=Decimal('200.00'),
+        )
+        SaleItem.objects.create(
+            tenant=self.tenant,
+            sale_invoice=invoice,
+            product=self.product,
+            batch_number='BATCH-1',
+            quantity=2,
+            unit_price=Decimal('125.00'),
+            total_amount=Decimal('250.00'),
+        )
+        self.client.force_login(self.user)
+
+    def test_home_view_and_dashboard_stats_api_return_expected_metrics(self):
+        response = self.client.get('/home?period=today')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['period_revenue'], 250.0)
+        self.assertEqual(response.context['period_transactions'], 1)
+        self.assertEqual(response.context['exp_30_count'], 1)
+        self.assertEqual(response.context['customer_due_count'], 1)
+
+        stats_resp = self.client.get('/api/dashboard-stats/?period=today')
+        self.assertEqual(stats_resp.status_code, 200)
+        payload = stats_resp.json()
+        self.assertEqual(payload['period_revenue'], 250.0)
+        self.assertEqual(payload['period_transactions'], 1)
+
+
+class ProductSearchCacheTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.user = get_user_model().objects.create_user(
+            username='search-cache-owner',
+            user_type='tenant_owner',
+            password='secret123',
+        )
+        self.tenant = Tenant.objects.create(
+            name='Search Cache Tenant',
+            subdomain='searchcache',
+            pharmacy_name='Search Cache Pharmacy',
+            address='Test Address',
+            phone='1234567890',
+            city='Test City',
+            license_number='LIC-SEARCH-001',
+            owner=self.user,
+        )
+        self.user.tenant = self.tenant
+        self.user.save(update_fields=['tenant'])
+
+        self.product = Products.objects.create(
+            tenant=self.tenant,
+            product_name='Amoxicillin 500',
+            product_hsn_code='3004',
+            conversion_factor=10,
+        )
+        StockBatch.objects.create(
+            tenant=self.tenant,
+            product=self.product,
+            batch_number='AMX-1',
+            expiry_date=timezone.localdate() + timedelta(days=180),
+            purchase_price=Decimal('40.00'),
+            mrp=Decimal('100.00'),
+            sale_price=Decimal('80.00'),
+            initial_quantity=50,
+            current_quantity=50,
+        )
+        self.client.force_login(self.user)
+
+    def test_product_search_cache_hit_and_master_search_invalidation(self):
+        first = self.client.get('/api/products/search/?limit=50000&tenant_batches=1')
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(len(first.json()), 1)
+
+        # Second call hits server cache without hitting Product/StockBatch tables
+        with CaptureQueriesContext(connection) as ctx:
+            second = self.client.get('/api/products/search/?limit=50000&tenant_batches=1')
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(len(second.json()), 1)
+        self.assertFalse(any('StockBatch' in q['sql'] or 'Products' in q['sql'] for q in ctx))
+
+        # Master search invalidates when a new product is created
+        m1 = self.client.get('/api/products/master-search/?limit=5000')
+        self.assertEqual(m1.status_code, 200)
+        self.assertEqual(len(m1.json()), 1)
+
+        Products.objects.create(
+            tenant=self.tenant,
+            product_name='Azithromycin 500',
+            product_hsn_code='3004',
+            conversion_factor=5,
+        )
+        m2 = self.client.get('/api/products/master-search/?limit=5000')
+        self.assertEqual(m2.status_code, 200)
+        self.assertEqual(len(m2.json()), 2)

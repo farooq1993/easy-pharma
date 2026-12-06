@@ -223,67 +223,88 @@ const OfflineSync = {
     },
 
     // ─── Product Cache Preload ────────────────────────────────────────
-    async preloadProductCache() {
+    async preloadProductCache(force = false) {
         if (!navigator.onLine) return;
-        try {
-            const tenantKey = this.getTenantKey('ep_pos_products_cache');
-            const now = Date.now();
-            const lastSync = await this.productCache.getItem('last_product_sync_time');
-            const cacheDuration = 10 * 60 * 1000; // 10 minutes
+        if (this._preloadInFlight) return this._preloadInFlight;
 
-            // Ensure localStorage has the tenant's batchwise products immediately
-            const existing = await this.productCache.getItem('pos_products');
-            if (existing && Array.isArray(existing) && existing.length > 0) {
-                try {
-                    if (!localStorage.getItem(tenantKey)) {
-                        this.saveProductsToLocalStorage(existing);
-                    }
-                    if (typeof window.setPosProductMemoryStore === 'function') {
-                        window.setPosProductMemoryStore(existing);
-                    }
-                } catch(e) {}
-            }
+        this._preloadInFlight = (async () => {
+            try {
+                const tenantKey = this.getTenantKey('ep_pos_products_cache');
+                const syncTimeKey = this.getTenantKey('last_product_sync_time');
+                const now = Date.now();
+                const lastSync = await this.productCache.getItem(syncTimeKey);
+                const cacheDuration = 5 * 60 * 1000; // 5 minutes
 
-            // Fetch ALL products with active batch-wise stock for this tenant
-            const posResponse = await fetch('/api/products/search/?limit=50000&nocache=1&tenant_batches=1');
-            if (posResponse.ok) {
-                const products = await posResponse.json();
-                if (Array.isArray(products) && products.length > 0) {
-                    await this.productCache.setItem('pos_products', products);
-                    await this.productCache.setItem('all_products', products);
-                    
-                    // Save all tenant batchwise products to localStorage
-                    this.saveProductsToLocalStorage(products);
-
-                    // Update live in-memory POS store if available
-                    if (typeof window.setPosProductMemoryStore === 'function') {
-                        window.setPosProductMemoryStore(products);
-                    }
-
-                    console.log(`[OfflineSync] Cached ${products.length} batch-wise products for tenant ${this.getTenantId()} into localStorage & IndexedDB.`);
-                }
-            }
-
-            // Fetch all products for Purchase Entry (without stock)
-            const masterResponse = await fetch('/api/products/master-search/?limit=5000&nocache=1');
-            if (masterResponse.ok) {
-                const products = await masterResponse.json();
-                if (Array.isArray(products) && products.length > 0) {
-                    await this.productCache.setItem('master_products', products);
+                // Ensure localStorage has the tenant's batchwise products immediately
+                const existing = await this.productCache.getItem('pos_products');
+                const existingMaster = await this.productCache.getItem('master_products');
+                if (existing && Array.isArray(existing) && existing.length > 0) {
                     try {
-                        localStorage.setItem(this.getTenantKey('ep_master_products_cache'), JSON.stringify(products.slice(0, 2500)));
-                        localStorage.setItem('ep_master_products_cache', JSON.stringify(products.slice(0, 2500)));
+                        if (!localStorage.getItem(tenantKey)) {
+                            this.saveProductsToLocalStorage(existing);
+                        }
+                        if (typeof window.setPosProductMemoryStore === 'function') {
+                            window.setPosProductMemoryStore(existing);
+                        }
                     } catch(e) {}
-                    if (typeof window.setPurchaseMasterMemoryStore === 'function') {
-                        window.setPurchaseMasterMemoryStore(products);
+                }
+
+                // Skip expensive full-catalog network fetches if cache is still fresh
+                if (
+                    !force &&
+                    lastSync &&
+                    (now - Number(lastSync) < cacheDuration) &&
+                    Array.isArray(existing) && existing.length > 0 &&
+                    Array.isArray(existingMaster) && existingMaster.length > 0
+                ) {
+                    return;
+                }
+
+                // Fetch ALL products with active batch-wise stock for this tenant (uses server cache)
+                const posResponse = await fetch('/api/products/search/?limit=50000&tenant_batches=1');
+                if (posResponse.ok) {
+                    const products = await posResponse.json();
+                    if (Array.isArray(products) && products.length > 0) {
+                        await this.productCache.setItem('pos_products', products);
+                        await this.productCache.setItem('all_products', products);
+
+                        // Save all tenant batchwise products to localStorage
+                        this.saveProductsToLocalStorage(products);
+
+                        // Update live in-memory POS store if available
+                        if (typeof window.setPosProductMemoryStore === 'function') {
+                            window.setPosProductMemoryStore(products);
+                        }
+
+                        console.log(`[OfflineSync] Cached ${products.length} batch-wise products for tenant ${this.getTenantId()} into localStorage & IndexedDB.`);
                     }
                 }
-            }
 
-            await this.productCache.setItem('last_product_sync_time', now);
-        } catch (e) {
-            console.warn('[OfflineSync] Failed to preload product cache', e);
-        }
+                // Fetch all products for Purchase Entry (uses server cache)
+                const masterResponse = await fetch('/api/products/master-search/?limit=5000');
+                if (masterResponse.ok) {
+                    const products = await masterResponse.json();
+                    if (Array.isArray(products) && products.length > 0) {
+                        await this.productCache.setItem('master_products', products);
+                        try {
+                            localStorage.setItem(this.getTenantKey('ep_master_products_cache'), JSON.stringify(products.slice(0, 2500)));
+                            localStorage.setItem('ep_master_products_cache', JSON.stringify(products.slice(0, 2500)));
+                        } catch(e) {}
+                        if (typeof window.setPurchaseMasterMemoryStore === 'function') {
+                            window.setPurchaseMasterMemoryStore(products);
+                        }
+                    }
+                }
+
+                await this.productCache.setItem(syncTimeKey, now);
+            } catch (e) {
+                console.warn('[OfflineSync] Failed to preload product cache', e);
+            } finally {
+                this._preloadInFlight = null;
+            }
+        })();
+
+        return this._preloadInFlight;
     },
 
     // ─── Master Data Preload ─────────────────────────────────────────
@@ -749,15 +770,21 @@ const OfflineSync = {
         } catch(e) {}
 
         // Master queue synced first so new products exist on server before purchases/sales
+        const hadPending = (
+            (await this.masterStore.keys()).length > 0 ||
+            (await this.purchaseStore.keys()).length > 0 ||
+            (await this.salesStore.keys()).length > 0 ||
+            (this.stockUpdateStore ? (await this.stockUpdateStore.keys()).length > 0 : false)
+        );
         await this.processQueue(this.masterStore, csrfToken);
         await this.processQueue(this.purchaseStore, csrfToken);
         await this.processQueue(this.salesStore, csrfToken);
         await this.processQueue(this.stockUpdateStore, csrfToken);
         this._updateQueueCount();
 
-        // After sync, refresh product cache if it's old
+        // After sync, force refresh only if offline writes were flushed; otherwise respect cache TTL
         if (navigator.onLine) {
-            this.preloadProductCache();
+            this.preloadProductCache(hadPending);
         }
     },
 
