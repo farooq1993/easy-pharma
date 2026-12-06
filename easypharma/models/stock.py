@@ -37,6 +37,10 @@ class StockBatch(TenantAwareModel):
     class Meta:
         verbose_name_plural = "Stock Batches"
         unique_together = ('tenant', 'product', 'batch_number')
+        indexes = [
+            models.Index(fields=['tenant', 'current_quantity'], name='stockbatch_tenant_qty_idx'),
+            models.Index(fields=['tenant', 'expiry_date'], name='stockbatch_tenant_exp_idx'),
+        ]
 
 
 class StockDiscard(TenantAwareModel):

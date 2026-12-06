@@ -383,8 +383,26 @@ class QuickProductAPI(LoginRequiredMixin,View):
         except Exception as e:
             return JsonResponse({'success': False, 'error': str(e)}, status=400)
 
+def _master_search_version(tenant_id):
+    from django.core.cache import cache
+    version_key = f'master_search_v:{tenant_id}'
+    version = cache.get(version_key)
+    if version is None:
+        cache.set(version_key, 1, timeout=None)
+        version = 1
+    return version
+
+
+def invalidate_master_search_cache(tenant_id):
+    from django.core.cache import cache
+    try:
+        cache.incr(f'master_search_v:{tenant_id}')
+    except ValueError:
+        cache.set(f'master_search_v:{tenant_id}', 1, timeout=None)
+
+
 class ProductMasterSearchAPI(LoginRequiredMixin,View):
-    CACHE_TIMEOUT = 120  # 2 minutes
+    CACHE_TIMEOUT = 300  # 5 minutes
 
     def get(self, request):
         from django.core.cache import cache
@@ -398,7 +416,8 @@ class ProductMasterSearchAPI(LoginRequiredMixin,View):
             limit = 50
 
         tenant_id = request.tenant.id
-        cache_key = f'master_search:v2:{tenant_id}:{query.lower()}:lim{limit}'
+        version = _master_search_version(tenant_id)
+        cache_key = f'master_search:v{version}:{tenant_id}:{query.lower()}:lim{limit}'
         
         nocache = request.GET.get('nocache') == '1'
         if not nocache:

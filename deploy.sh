@@ -3,7 +3,8 @@ set -e
 
 echo "=== Updating apt packages ==="
 apt-get update
-apt-get install -y python3-pip python3-venv nginx certbot python3-certbot-nginx
+apt-get install -y python3-pip python3-venv nginx certbot python3-certbot-nginx redis-server
+systemctl enable --now redis-server
 
 echo "=== Extracting project files ==="
 mkdir -p /var/www/easypharma
@@ -15,6 +16,7 @@ cat <<EOT > /var/www/easypharma/.env
 DJANGO_SECRET_KEY=django-insecure-vps-production-key
 DJANGO_DEBUG=False
 DATABASE_URL=paste_your_neon_database_url_here
+REDIS_URL=redis://127.0.0.1:6379/1
 EOT
 fi
 
@@ -54,7 +56,10 @@ Group=www-data
 WorkingDirectory=/var/www/easypharma
 ExecStart=/var/www/easypharma/venv/bin/gunicorn \
           --access-logfile - \
-          --workers 3 \
+          --workers 4 \
+          --worker-class gthread \
+          --threads 4 \
+          --timeout 60 \
           --bind unix:/run/gunicorn.sock \
           pharmaProject.wsgi:application
 

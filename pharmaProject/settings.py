@@ -156,6 +156,7 @@ if DATABASE_URL:
         'default': dj_database_url.parse(DATABASE_URL)
     }
     DATABASES['default']['CONN_MAX_AGE'] = 600
+    DATABASES['default']['CONN_HEALTH_CHECKS'] = True
     # Neon/Postgres often requires SSL
     if 'sslmode' not in DATABASE_URL:
         DATABASES['default']['OPTIONS'] = {'sslmode': 'require'}
@@ -273,7 +274,7 @@ STATICFILES_DIRS = [
 
 # Use WhiteNoise for static files
 STATICFILES_STORAGE = 'whitenoise.storage.CompressedManifestStaticFilesStorage'
-WHITENOISE_USE_FINDERS = True
+WHITENOISE_USE_FINDERS = DEBUG
 WHITENOISE_MANIFEST_STRICT = False
 
 # Default primary key field type
