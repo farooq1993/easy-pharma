@@ -174,8 +174,14 @@
         box-shadow: 0 0 0 2px rgba(12,107,88,.18);
         text-decoration: none;
     }
-    .product-search-result:not(.out-of-stock) { cursor: pointer; }
-    .product-search-result:not(.out-of-stock):hover { background: var(--brand-tint) !important; }
+    .product-search-result:not(.out-of-stock):not(.expired-product) { cursor: pointer; }
+    .product-search-result:not(.out-of-stock):not(.expired-product):hover { background: var(--brand-tint) !important; }
+    .product-search-result.expired-product {
+        border-left: 4px solid #dc3545 !important;
+        background: #fff5f5 !important;
+        cursor: not-allowed;
+    }
+    .product-search-result.expired-product:hover { background: #fff5f5 !important; }
     .product-search-result.selected-search-action,
     .product-search-result.selected-search-action:hover {
         background: #eaf3ff !important;
@@ -206,6 +212,12 @@
     .batch-choice-option.is-expired {
         border-left: 4px solid #dc3545;
     }
+    .batch-choice-option.is-expired:disabled {
+        border-color: #fca5a5;
+        background: #fef2f2;
+        opacity: 1;
+    }
+    .batch-choice-option.is-expired .fw-bold.text-dark { color: #b91c1c !important; }
     .batch-choice-option.is-available {
         border-left: 4px solid var(--brand);
     }

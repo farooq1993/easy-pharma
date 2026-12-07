@@ -234,7 +234,10 @@ class StockReportView(LoginRequiredMixin,View):
             
             # Export all matching stocks, not just the paginated page
             for stock in all_stocks:
-                status = 'Low Stock' if stock.current_quantity <= stock.product.conversion_factor else 'Available'
+                if stock.is_expired:
+                    status = 'Expired - Not saleable in POS'
+                else:
+                    status = 'Low Stock' if stock.current_quantity <= stock.product.conversion_factor else 'Available'
                 exp = stock.expiry_date.strftime('%m/%Y') if stock.expiry_date else ''
                 
                 writer.writerow([
