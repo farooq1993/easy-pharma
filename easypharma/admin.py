@@ -10,7 +10,14 @@ from easypharma.models.sales import SaleInvoice,PrescriptionReminder
 from easypharma.models.financial_year import FinancialYear
 
 # Register your models here.
-admin.site.register(User)
+
+class UserAdmin(admin.ModelAdmin):
+    list_display = ('username', 'user_type', 'tenant','is_active','created_at')
+    list_filter = ('user_type',)
+    search_fields = ('username', 'tenant')
+
+admin.site.register(User, UserAdmin)
+
 admin.site.register(FinancialYear)
 admin.site.register(DrugCompany)
 admin.site.register(ProductType)
