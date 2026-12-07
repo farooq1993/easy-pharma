@@ -6,7 +6,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.contrib.sessions.middleware import SessionMiddleware
 from django.core.cache import cache
-from django.test import RequestFactory, SimpleTestCase, TestCase
+from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.db import IntegrityError, connection, transaction
 from django.utils import timezone
@@ -1091,6 +1091,33 @@ class ExpiredStockUtilityTests(TestCase):
 
 
 class RequestLoggingMiddlewareTests(SimpleTestCase):
+    def test_request_log_includes_tenant_subdomain(self):
+        class Request:
+            method = 'GET'
+            path = '/sw.js'
+            tenant = type('TenantInfo', (), {'subdomain': 'demo_psd'})()
+            user = type('UserInfo', (), {'username': 'admin'})()
+
+        def view():
+            pass
+
+        with patch('easypharma.middleware.logger') as logger:
+            RequestLoggingMiddleware(lambda request: None).process_view(
+                Request(),
+                view,
+                (),
+                {},
+            )
+
+        logger.debug.assert_called_once_with(
+            'Request to view=%s method=%s path=%s user=%s tenant=%s',
+            f'{view.__module__}.{view.__name__}',
+            'GET',
+            '/sw.js',
+            'admin',
+            'demo_psd',
+        )
+
     def test_write_body_is_not_read_when_debug_logging_is_disabled(self):
         class Request:
             method = 'POST'
@@ -1104,6 +1131,29 @@ class RequestLoggingMiddlewareTests(SimpleTestCase):
 
         with patch('easypharma.middleware.logger') as logger:
             logger.isEnabledFor.return_value = False
+            RequestLoggingMiddleware(lambda request: None).process_view(
+                Request(),
+                lambda: None,
+                (),
+                {},
+            )
+
+        logger.debug.assert_called_once()
+
+    @override_settings(DEBUG=False)
+    def test_write_body_is_not_read_in_production(self):
+        class Request:
+            method = 'POST'
+            path = '/save/'
+            tenant = None
+            user = None
+
+            @property
+            def body(self):
+                raise AssertionError('Request body should not be read in production')
+
+        with patch('easypharma.middleware.logger') as logger:
+            logger.isEnabledFor.return_value = True
             RequestLoggingMiddleware(lambda request: None).process_view(
                 Request(),
                 lambda: None,

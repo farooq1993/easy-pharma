@@ -106,6 +106,11 @@ LOGGING = {
             'level': 'DEBUG' if DEBUG else 'INFO',
             'propagate': False,
         },
+        'easypharma.middleware': {
+            'handlers': ['console', 'weekly_file'],
+            'level': 'DEBUG',
+            'propagate': False,
+        },
         'django.request': {
             'handlers': ['console', 'weekly_file'],
             'level': 'ERROR',
