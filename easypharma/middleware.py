@@ -1,5 +1,7 @@
 import logging
 
+from django.conf import settings
+
 logger = logging.getLogger('easypharma.middleware')
 
 class RequestLoggingMiddleware:
@@ -21,7 +23,11 @@ class RequestLoggingMiddleware:
             getattr(user_info, 'username', user_info),
             getattr(tenant_info, 'subdomain', tenant_info)
         )
-        if request.method in ['POST', 'PATCH', 'PUT', 'DELETE'] and logger.isEnabledFor(logging.DEBUG):
+        if (
+            settings.DEBUG
+            and request.method in ['POST', 'PATCH', 'PUT', 'DELETE']
+            and logger.isEnabledFor(logging.DEBUG)
+        ):
             try:
                 body = request.body.decode('utf-8')
             except Exception:
