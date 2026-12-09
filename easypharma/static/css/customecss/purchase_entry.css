@@ -702,4 +702,67 @@ body {
     word-break: break-word;
     padding: 10px 14px;
 }
-
+
+
+
+/* ══════════════════════════════════════════════
+   Items table — Edit / Delete action buttons
+   ══════════════════════════════════════════════ */
+.items-table thead th:last-child { width: 100px; }
+.items-table tbody tr { transition: background .12s; }
+.items-table tbody tr:hover td { background: #faf8ff; }
+.items-table tbody tr + tr td { border-top: 1px solid #f1eef9; }
+
+.items-table td.ep-actions-cell {
+    white-space: nowrap;
+    text-align: right;
+    width: 100px;
+}
+
+.items-table .ep-act-btn {
+    width: 34px;
+    height: 34px;
+    padding: 0 !important;
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    border-radius: 9px !important;
+    border: 1.5px solid transparent !important;
+    font-size: 0.82rem;
+    line-height: 1;
+    cursor: pointer;
+    vertical-align: middle;
+    transition: background .15s, color .15s, border-color .15s, box-shadow .15s, transform .15s;
+}
+.items-table .ep-act-btn + .ep-act-btn { margin-left: 6px; }
+.items-table .ep-act-btn i { color: inherit !important; pointer-events: none; }
+
+.items-table .ep-act-edit {
+    background: var(--brand-light) !important;
+    color: var(--brand) !important;
+    border-color: #d9d0f0 !important;
+}
+.items-table .ep-act-edit:hover {
+    background: var(--brand) !important;
+    color: #fff !important;
+    border-color: var(--brand) !important;
+    transform: translateY(-1px);
+    box-shadow: 0 4px 10px rgba(92, 61, 153, 0.28);
+}
+
+.items-table .ep-act-del {
+    background: var(--red-light) !important;
+    color: var(--red) !important;
+    border-color: #fecaca !important;
+}
+.items-table .ep-act-del:hover {
+    background: var(--red) !important;
+    color: #fff !important;
+    border-color: var(--red) !important;
+    transform: translateY(-1px);
+    box-shadow: 0 4px 10px rgba(220, 38, 38, 0.28);
+}
+
+.items-table .ep-act-btn:active { transform: scale(0.93); }
+.items-table .ep-act-btn:focus { outline: none; }
+.items-table .ep-act-btn:focus-visible { box-shadow: 0 0 0 3px rgba(92, 61, 153, 0.28); }
