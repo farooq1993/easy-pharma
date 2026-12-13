@@ -11,6 +11,7 @@ Bugs fixed vs original:
   5. Added print()-based debug output on every major step (visible in Django terminal).
 """
 
+import re
 import threading
 import traceback
 import logging
@@ -624,6 +625,49 @@ def _bulk_import_products(items, tenant, log_entry, total_items):
 
 
 
+_TAB_CAP = re.compile(r'(?<![A-Z])(?:TAB|TABS|TABLETS?|CAP|CAPS|CAPSULES?)(?![A-Z])')
+
+
+def pack_size_from_name(name):
+    """Tablet/capsule ke naam se strip size: "ACENAC P TAB 15'S" -> 15. Na mile to 1."""
+    name = name.upper().strip()
+
+    if not _TAB_CAP.search(name):
+        return 1
+
+    found = (
+        re.findall(r"(\d+)\s*'?S\b", name)
+        or re.findall(r'(?:TAB|TABS|TABLETS?|CAP|CAPS|CAPSULES?)\.?\s+(\d+)$', name)
+    )
+
+    return int(found[-1]) if found and int(found[-1]) > 0 else 1
+
+
+# Report ka Current Stock: True = tablet (units) me, False = strip me
+STOCK_QTY_IN_UNITS = True
+
+# Sale screen khud MRP / conversion_factor karti hai, isliye DB me strip MRP rakho
+DIVIDE_MRP_IN_IMPORT = False
+
+
+def to_unit_values(strip_mrp, strip_qty, size):
+    """MRP hamesha strip se unit; qty sirf tab badlo jab wo strip me ho."""
+    divisor = size if DIVIDE_MRP_IN_IMPORT else 1
+    unit_mrp = round(float(strip_mrp or 0) / divisor, 2)
+    qty = float(strip_qty or 0)
+
+    if STOCK_QTY_IN_UNITS:
+        return unit_mrp, int(qty), qty == int(qty)
+
+    if size == 1:
+        return unit_mrp, int(qty), True
+
+    units = int(qty * size + 0.5)
+    exact = abs(qty * size - units) < 0.05
+
+    return unit_mrp, units, exact
+
+
 def _bulk_import_stock(items, tenant, log_entry, total_items):
     start_all = time.time()
     dbg("--- _bulk_import_stock: %d items ---", len(items))
@@ -726,16 +770,18 @@ def _bulk_import_stock(items, tenant, log_entry, total_items):
                     tenant=tenant,
                     product_name=pname,
 
-                    # Do not invent packing from stock report
-                    product_packing='',
+                    product_packing=(
+                        f"{pack_size_from_name(pname)} TAB"
+                        if pack_size_from_name(pname) > 1 else ''
+                    ),
 
                     compny_name=company_map.get(company_name),
                     product_type=type_map.get(type_name),
 
                     product_hsn_code='3004',
 
-                    # Do not derive conversion factor from strength
-                    conversion_factor=1,
+                    # Strip size (strength wale digits nahi)
+                    conversion_factor=pack_size_from_name(pname),
                 )
             )
 
@@ -758,6 +804,26 @@ def _bulk_import_stock(items, tenant, log_entry, total_items):
 
     else:
         dbg("All products already exist")
+
+    # Har product ka strip size. Product me pehle se set ho to wahi maano
+    size_map = {}
+    cf_updates = []
+
+    for pname, prod in product_map.items():
+        current_cf = int(prod.conversion_factor or 1)
+        size = current_cf if current_cf > 1 else pack_size_from_name(pname)
+        size_map[pname] = size
+
+        if size > 1 and current_cf != size:
+            prod.conversion_factor = size
+            cf_updates.append(prod)
+
+    if cf_updates:
+        Products.objects.bulk_update(
+            cf_updates, ['conversion_factor'], batch_size=DB_CHUNK
+        )
+
+    dbg("conversion_factor updated: %d products", len(cf_updates))
 
     log_entry.progress_percent = 40
     log_entry.save(update_fields=['progress_percent'])
@@ -803,9 +869,9 @@ def _bulk_import_stock(items, tenant, log_entry, total_items):
                 if not float(merged[k].get('mrp') or 0):
                     merged[k]['mrp'] = item.get('mrp')
 
-            merged[k]['quantity'] = (
-                int(float(merged[k].get('quantity') or 0))
-                + int(float(item.get('quantity') or 0))
+            merged[k]['quantity'] = round(
+                float(merged[k].get('quantity') or 0)
+                + float(item.get('quantity') or 0), 2
             )
         else:
             merged[k] = dict(item)
@@ -813,6 +879,26 @@ def _bulk_import_stock(items, tenant, log_entry, total_items):
     dbg("Merged %d rows into %d unique batches", len(items), len(merged))
     items = list(merged.values())
     total_items = len(items)
+
+    # Strip -> unit conversion
+    for item in items:
+        pname = (item.get('product_name') or '').strip().upper()
+        size = size_map.get(pname, 1)
+        strip_mrp = float(item.get('mrp') or 0)
+        strip_qty = item.get('quantity')
+
+        item['pack_size'] = size
+        item['strip_mrp'] = strip_mrp
+        item['mrp'], item['quantity'], exact = to_unit_values(
+            strip_mrp, strip_qty, size
+        )
+
+        if not exact:
+            dbg("STOCK CHECK KAREIN: %s batch=%s strips=%s size=%d -> units=%d",
+                pname, item.get('batch_number'), strip_qty, size, item['quantity'])
+
+        if size == 1 and _TAB_CAP.search(pname):
+            dbg("PACK SIZE NAHI MILA (strip MRP hi rahegi): %s", pname)
 
     today_str = timezone.now().date().strftime('%Y-%m-%d')
 
@@ -866,7 +952,18 @@ def _bulk_import_stock(items, tenant, log_entry, total_items):
 
                     old_value = float(old_mrp or 0)
 
-                    if file_mrp > 0 and abs(old_value - file_mrp) > 0.001:
+                    # Purana strip-wise import: sirf MRP badalne se stock galat rahega
+                    old_strip_import = (
+                        DIVIDE_MRP_IN_IMPORT
+                        and item.get('pack_size', 1) > 1
+                        and abs(old_value - item.get('strip_mrp', 0)) <= 0.01
+                    )
+
+                    if old_strip_import:
+                        dbg("ROLLBACK CHAHIYE (strip-wise batch DB me hai): %s batch=%s",
+                            pname, batch_num)
+
+                    elif file_mrp > 0 and abs(old_value - file_mrp) > 0.001:
                         # Sale price alag set kiya gaya ho to use mat badlo
                         same_as_mrp = abs(float(old_sale or 0) - old_value) <= 0.001
 
