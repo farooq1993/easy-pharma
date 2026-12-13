@@ -2,481 +2,533 @@
 {% load static %}
 
 {% block content %}
-<!-- Tom Select CSS -->
 <link href="https://cdn.jsdelivr.net/npm/tom-select@2.3.1/dist/css/tom-select.bootstrap5.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
 <style>
-    .ts-dropdown {
-        z-index: 2000 !important;
-        background-color: #ffffff !important;
-        border: 1px solid #dee2e6 !important;
-        box-shadow: 0 8px 30px rgba(0, 0, 0, 0.15) !important;
-        border-radius: 8px !important;
+    .sd-page, .sd-drawer, .sd-modal { --ink:#10231f; --muted:#63736f; --line:#e3e9e7; --soft:#f4f7f6; --brand:#0f4c43; --brand-dark:#0a362f; --red:#c2363f; --red-soft:#fcecec;
+        --c-expired:#e5484d; --c-damaged:#f29d38; --c-broken:#7c66dc; --c-leakage:#2f8fd0; --c-other:#94a3a0; }
+    .sd-page { color:var(--ink); padding-bottom:2rem; }
+
+    .sd-hero { background:linear-gradient(135deg,#0a362f,#136255); color:#fff; border-radius:22px; padding:1.6rem 1.75rem; margin-bottom:1.25rem; }
+    .sd-title { font-size:1.55rem; font-weight:700; letter-spacing:-.015em; margin:0; color:#fff; }
+    .sd-sub { color:#b9d6cf; font-size:.9rem; margin:.25rem 0 0; }
+    .sd-hero-btn { background:#fff; color:var(--brand-dark); font-weight:700; border:0; border-radius:12px; padding:.65rem 1.15rem; }
+    .sd-hero-btn:hover, .sd-hero-btn:focus-visible { background:#dff3ed; color:var(--brand-dark); }
+    .sd-figures { display:flex; flex-wrap:wrap; gap:2.5rem; margin:1.5rem 0 1rem; }
+    .sd-figures b { display:block; font-size:2.1rem; line-height:1.1; font-variant-numeric:tabular-nums; }
+    .sd-figures span { color:#b9d6cf; font-size:.8rem; }
+    .sd-bar { display:flex; gap:3px; height:10px; border-radius:99px; overflow:hidden; background:rgba(255,255,255,.14); }
+    .sd-bar i { display:block; transition:width .35s; }
+    .sd-legend { display:flex; flex-wrap:wrap; gap:.5rem; margin-top:.85rem; }
+    .sd-legend button { background:rgba(255,255,255,.09); border:1px solid transparent; color:#fff; border-radius:99px; font-size:.8rem; padding:.25rem .75rem; }
+    .sd-legend button:hover, .sd-legend button:focus-visible { border-color:rgba(255,255,255,.5); }
+    .sd-legend button[aria-pressed=true] { background:#fff; color:var(--ink); }
+    .sd-dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:.4rem; background:var(--c); }
+    [data-cat=expired] { --c:var(--c-expired); } [data-cat=damaged] { --c:var(--c-damaged); } [data-cat=broken] { --c:var(--c-broken); }
+    [data-cat=leakage] { --c:var(--c-leakage); } [data-cat=other] { --c:var(--c-other); }
+
+    .sd-toolbar { display:flex; flex-wrap:wrap; gap:.6rem; align-items:center; margin-bottom:.9rem; }
+    .sd-search { position:relative; flex:1 1 260px; }
+    .sd-search i { position:absolute; left:1rem; top:50%; transform:translateY(-50%); color:var(--muted); }
+    .sd-search input { padding-left:2.6rem; }
+    .sd-toolbar .form-control { border-radius:12px; border-color:var(--line); padding-top:.55rem; padding-bottom:.55rem; }
+    .sd-toolbar input[type=date] { width:auto; }
+
+    .sd-row { display:grid; grid-template-columns:62px minmax(0,2fr) minmax(0,1.5fr) auto auto; align-items:center; gap:1rem; background:#fff; border:1px solid var(--line); border-radius:16px; padding:.8rem 1rem; margin-bottom:.6rem; transition:box-shadow .2s, transform .2s; }
+    .sd-row:hover { box-shadow:0 8px 24px rgba(16,35,31,.08); transform:translateY(-1px); }
+    .sd-date { text-align:center; background:var(--soft); border-radius:12px; padding:.4rem 0; line-height:1.15; }
+    .sd-date b { display:block; font-size:1.3rem; }
+    .sd-date span { font-size:.68rem; color:var(--muted); }
+    .sd-name { font-weight:700; margin-bottom:.2rem; overflow-wrap:anywhere; }
+    .sd-chip { display:inline-block; font-family:ui-monospace,Menlo,Consolas,monospace; font-size:.76rem; background:var(--soft); border:1px solid var(--line); border-radius:6px; padding:.05rem .45rem; color:var(--muted); }
+    .sd-why { font-size:.87rem; overflow-wrap:anywhere; }
+    .sd-qty { text-align:right; line-height:1.15; min-width:70px; }
+    .sd-qty b { display:block; font-size:1.35rem; color:var(--red); font-variant-numeric:tabular-nums; }
+    .sd-qty span { font-size:.72rem; color:var(--muted); }
+    .sd-icon-btn { width:36px; height:36px; border-radius:10px; border:0; background:var(--soft); color:var(--muted); }
+    .sd-icon-btn:hover, .sd-icon-btn:focus-visible { background:#dcefe9; color:var(--brand); }
+    .sd-icon-btn.danger:hover, .sd-icon-btn.danger:focus-visible { background:var(--red-soft); color:var(--red); }
+    .sd-empty { text-align:center; padding:2.2rem 1rem; color:var(--muted); font-size:.9rem; border:1px dashed var(--line); border-radius:16px; }
+    .sd-empty i { display:block; font-size:2rem; margin-bottom:.4rem; opacity:.6; }
+
+    .sd-drawer.offcanvas { width:min(560px,100%); color:var(--ink); border:0; }
+    .sd-drawer .offcanvas-header { background:var(--brand-dark); color:#fff; padding:1.1rem 1.25rem; }
+    .sd-drawer .offcanvas-body { padding:1.25rem; }
+    .sd-foot { border-top:1px solid var(--line); padding:1rem 1.25rem; display:flex; gap:.6rem; justify-content:flex-end; }
+    .sd-drawer .form-label { font-weight:600; font-size:.84rem; margin-bottom:.3rem; }
+    .sd-drawer .form-control { border-radius:10px; }
+    .sd-panel { background:var(--soft); border-radius:14px; padding:1rem; margin-bottom:1rem; }
+    .sd-hint { font-size:.76rem; font-weight:600; color:var(--muted); min-height:1.1rem; margin-top:.3rem; }
+    .sd-item { display:flex; align-items:center; gap:.75rem; border:1px solid var(--line); border-radius:12px; padding:.65rem .8rem; margin-bottom:.5rem; }
+    .sd-total { display:flex; justify-content:space-between; align-items:center; background:var(--red-soft); border-radius:12px; padding:.7rem 1rem; margin:.75rem 0 1.25rem; font-size:.9rem; }
+    .sd-total b { color:var(--red); font-size:1.25rem; }
+    .sd-reason { border:1px solid var(--line); background:#fff; border-radius:99px; font-size:.8rem; padding:.3rem .8rem; color:var(--ink); }
+    .sd-reason:hover, .sd-reason.active { border-color:var(--brand); background:#e3f2ee; color:var(--brand-dark); }
+    .sd-btn { background:var(--red); border:1px solid var(--red); color:#fff; font-weight:600; border-radius:10px; padding:.55rem 1.1rem; }
+    .sd-btn:hover, .sd-btn:focus-visible { background:#a52a33; color:#fff; }
+    .sd-btn:disabled { background:var(--red); color:#fff; opacity:.45; }
+    .sd-modal .modal-content { border:0; border-radius:16px; }
+    .sd-tag { font-size:.68rem; font-weight:700; border-radius:5px; padding:.08rem .4rem; margin-left:.35rem; }
+    .sd-tag.expired { background:#fdeeee; color:#a8252f; }
+    .sd-tag.soon { background:#fff4dc; color:#8a5a00; }
+    .ts-dropdown { z-index:2000 !important; background:#fff !important; border:1px solid #e3e9e7 !important; box-shadow:0 12px 30px rgba(16,35,31,.15) !important; border-radius:12px !important; }
+    .ts-dropdown .option { padding:9px 12px !important; color:#10231f; }
+    .ts-dropdown .active { background:#e3f2ee !important; color:#10231f !important; }
+    .sd-toast { position:fixed; right:1rem; bottom:1rem; z-index:3000; max-width:min(380px,calc(100vw - 2rem)); background:#10231f; color:#fff; border-radius:12px; padding:.75rem 1rem; font-size:.88rem; box-shadow:0 10px 30px rgba(0,0,0,.25); opacity:0; pointer-events:none; transform:translateY(8px); transition:.2s; }
+    .sd-toast.show { opacity:1; transform:none; }
+    .sd-toast.error { background:#a8252f; }
+
+    @media (max-width:700px) {
+        .sd-hero { padding:1.2rem; }
+        .sd-figures { gap:1.25rem; }
+        .sd-figures b { font-size:1.6rem; }
+        .sd-row { grid-template-columns:54px minmax(0,1fr) auto; gap:.75rem; }
+        .sd-why { grid-column:1 / -1; order:4; }
+        .sd-actions { grid-column:1 / -1; order:5; text-align:right; }
     }
-    .ts-dropdown .option {
-        background-color: #ffffff !important;
-        color: #212529 !important;
-        padding: 8px 12px !important;
-    }
-    .ts-dropdown .active {
-        background-color: #0d6efd !important;
-        color: #ffffff !important;
-    }
+    @media (prefers-reduced-motion:reduce) { .sd-row, .sd-bar i, .sd-toast { transition:none; } }
 </style>
 
-<div class="container mt-4">
-    <div class="d-flex justify-content-between align-items-center mb-4">
-        <div>
-            <h1 class="h3 text-dark mb-1">Stock Discard Register</h1>
-            <p class="text-muted small mb-0">Record and manage expired or damaged items removed from active stock.</p>
+<div class="container mt-4 sd-page">
+    <section class="sd-hero">
+        <div class="d-flex flex-wrap justify-content-between align-items-start gap-3">
+            <div>
+                <h1 class="sd-title">Stock Discard Register</h1>
+                <p class="sd-sub">Expired or damaged items removed from active stock.</p>
+            </div>
+            <button type="button" class="btn sd-hero-btn" onclick="openAddModal()"><i class="bi bi-plus-lg me-1"></i>Record Discarded Item</button>
         </div>
-        <button class="btn btn-danger" onclick="openAddModal()">
-            <i class="bi bi-plus-circle me-1"></i>Record Discarded Item
-        </button>
+        <div class="sd-figures">
+            <div><b id="statUnits">0</b><span>Units discarded</span></div>
+            <div><b id="statRecords">0</b><span>Records</span></div>
+            <div><b id="statProducts">0</b><span>Products affected</span></div>
+        </div>
+        <div class="sd-bar" id="reasonBar" aria-hidden="true"></div>
+        <div class="sd-legend" id="reasonLegend" aria-label="Filter by reason"></div>
+    </section>
+
+    <div class="sd-toolbar">
+        <div class="sd-search">
+            <i class="bi bi-search"></i>
+            <input type="search" id="logSearch" class="form-control" placeholder="Search product, batch or reason" aria-label="Search log">
+        </div>
+        <input type="date" id="fromDate" class="form-control" aria-label="From date" title="From date">
+        <span class="text-muted small">to</span>
+        <input type="date" id="toDate" class="form-control" aria-label="To date" title="To date">
+        <button type="button" class="btn btn-link btn-sm text-decoration-none" id="clearFilters">Clear</button>
     </div>
 
-    <!-- Discards Table -->
-    <div class="card shadow-sm border-0">
-        <div class="card-header bg-white py-3">
-            <h6 class="m-0 fw-bold text-dark"><i class="bi bi-list-check me-2 text-danger"></i>Discarded Items Log</h6>
-        </div>
-        <div class="card-body p-0">
-            <div class="table-responsive">
-                <table class="table table-hover table-striped mb-0">
-                    <thead class="table-dark">
-                        <tr>
-                            <th>Date</th>
-                            <th>Product Name</th>
-                            <th>Batch No.</th>
-                            <th class="text-center">Quantity</th>
-                            <th>Remarks / Reason</th>
-                            <th class="text-center">Action</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {% for d in discards %}
-                        <tr id="discard-row-{{ d.id }}">
-                            <td>{{ d.discard_date|date:"d/m/Y" }}</td>
-                            <td class="fw-semibold text-dark">{{ d.product.product_name }}</td>
-                            <td><span class="badge bg-secondary">{{ d.batch_number }}</span></td>
-                            <td class="text-center fw-bold text-danger">{{ d.quantity }} Units</td>
-                            <td>{{ d.remarks|default:"—" }}</td>
-                            <td class="text-center">
-                                <button class="btn btn-sm btn-outline-primary me-1" onclick="openEditModal('{{ d.id }}', '{{ d.product.product_name }}', '{{ d.batch_number }}', '{{ d.quantity }}', '{{ d.discard_date|date:'Y-m-d' }}', '{{ d.remarks|escapejs }}')">
-                                    <i class="bi bi-pencil-square"></i>
-                                </button>
-                                <button class="btn btn-sm btn-outline-danger" onclick="deleteDiscard('{{ d.id }}')">
-                                    <i class="bi bi-trash"></i>
-                                </button>
-                            </td>
-                        </tr>
-                        {% empty %}
-                        <tr>
-                            <td colspan="6" class="text-center py-5 text-muted">
-                                <i class="bi bi-info-circle fs-4 d-block mb-2 text-secondary"></i>
-                                No stock discard logs found.
-                            </td>
-                        </tr>
-                        {% endfor %}
-                    </tbody>
-                </table>
+    <div id="logBody">
+        {% for d in discards %}
+        <article class="sd-row log-row" id="discard-row-{{ d.id }}"
+            data-id="{{ d.id }}"
+            data-product="{{ d.product.product_name }}"
+            data-batch="{{ d.batch_number }}"
+            data-qty="{{ d.quantity }}"
+            data-date="{{ d.discard_date|date:'Y-m-d' }}"
+            data-remarks="{{ d.remarks|default_if_none:'' }}">
+            <div class="sd-date"><b>{{ d.discard_date|date:"d" }}</b><span>{{ d.discard_date|date:"M Y" }}</span></div>
+            <div>
+                <div class="sd-name">{{ d.product.product_name }}</div>
+                <span class="sd-chip">{{ d.batch_number }}</span>
             </div>
-        </div>
+            <div class="sd-why"><span class="sd-dot"></span>{{ d.remarks|default:"No reason given" }}</div>
+            <div class="sd-qty"><b>{{ d.quantity }}</b><span>units</span></div>
+            <div class="sd-actions text-nowrap">
+                <button type="button" class="sd-icon-btn me-1" onclick="openEditModal(this)" aria-label="Edit record" title="Edit"><i class="bi bi-pencil"></i></button>
+                <button type="button" class="sd-icon-btn danger" onclick="askDelete(this)" aria-label="Delete record" title="Delete"><i class="bi bi-trash"></i></button>
+            </div>
+        </article>
+        {% endfor %}
     </div>
+    <div class="sd-empty d-none" id="logEmpty"><i class="bi bi-inbox"></i><span id="logEmptyText"></span></div>
 </div>
 
-<!-- Add/Edit Discard Modal -->
-<div class="modal fade" id="discardModal" tabindex="-1" aria-labelledby="discardModalLabel" aria-hidden="true" data-bs-backdrop="static">
-    <div class="modal-dialog modal-lg">
-        <div class="modal-content">
-            <div class="modal-header bg-danger text-white">
-                <h5 class="modal-title" id="discardModalLabel">Record Discarded Items</h5>
-                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+<!-- Add / Edit drawer -->
+<div class="offcanvas offcanvas-end sd-drawer" id="discardModal" tabindex="-1" aria-labelledby="discardModalLabel" data-bs-keyboard="false">
+            <div class="offcanvas-header">
+                <h5 class="offcanvas-title fw-bold" id="discardModalLabel">Record Discarded Items</h5>
+                <button type="button" class="btn-close btn-close-white" onclick="closeDrawer()" aria-label="Close"></button>
             </div>
-            <div class="modal-body">
-                <form id="discardForm">
+            <div class="offcanvas-body">
+                <form id="discardForm" onsubmit="return false">
                     <input type="hidden" id="discardId">
-                    
-                    <!-- Voucher Add Workspace -->
+
                     <div id="voucherAddBlock">
-                        <div class="row align-items-end g-2 mb-3 bg-light p-3 rounded border">
-                            <div class="col-md-7">
-                                <label for="batchSelect" class="form-label fw-semibold mb-1">Search & Select Product Batch:</label>
-                                <select id="batchSelect" class="form-select">
-                                    <option value="">-- Select Product Batch --</option>
-                                    {% for batch in active_batches %}
-                                    <option value="{{ batch.id }}" data-qty="{{ batch.current_quantity }}" data-name="{{ batch.product.product_name }}" data-batch="{{ batch.batch_number }}" data-price="{{ batch.purchase_price|default:0 }}" data-factor="{{ batch.product.conversion_factor|default:1 }}">
-                                        {{ batch.product.product_name }} (Batch: {{ batch.batch_number }} | Stock: {{ batch.current_quantity }} | Exp: {{ batch.expiry_date|date:"d/m/Y" }})
-                                    </option>
-                                    {% endfor %}
-                                </select>
+                        <div class="sd-panel">
+                            <div class="row g-2">
+                                <div class="col-12">
+                                    <label for="batchSelect" class="form-label">Product batch</label>
+                                    <select id="batchSelect" class="form-select">
+                                        <option value="">-- Select Product Batch --</option>
+                                        {% for batch in active_batches %}
+                                        <option value="{{ batch.id }}" data-qty="{{ batch.current_quantity }}" data-name="{{ batch.product.product_name }}" data-batch="{{ batch.batch_number }}" data-price="{{ batch.purchase_price|default:0 }}" data-factor="{{ batch.product.conversion_factor|default:1 }}" data-expiry="{{ batch.expiry_date|date:'Y-m-d' }}" data-expiry-label="{{ batch.expiry_date|date:'d/m/Y' }}">{{ batch.product.product_name }} (Batch: {{ batch.batch_number }})</option>
+                                        {% endfor %}
+                                    </select>
+                                </div>
+                                <div class="col-8">
+                                    <label for="discardQty" class="form-label">Quantity</label>
+                                    <input type="number" id="discardQty" class="form-control" min="1" step="1" placeholder="Units">
+                                </div>
+                                <div class="col-4">
+                                    <label class="form-label d-block">&nbsp;</label>
+                                    <button type="button" class="btn btn-dark w-100 fw-semibold" onclick="addVoucherItem()"><i class="bi bi-plus-lg"></i> Add</button>
+                                </div>
                             </div>
-                            <div class="col-md-3">
-                                <label for="discardQty" class="form-label fw-semibold mb-1">Discard Qty:</label>
-                                <input type="number" id="discardQty" class="form-control" min="1" placeholder="Enter qty">
-                                <small class="text-muted d-block mt-1" id="qtyFeedback" style="font-size: 0.72rem; font-weight: 600;"></small>
-                            </div>
-                            <div class="col-md-2">
-                                <button type="button" class="btn btn-primary w-100 fw-bold" onclick="addVoucherItem()" style="height: 38px;">
-                                    <i class="fas fa-plus-circle me-1"></i> Add
-                                </button>
-                            </div>
+                            <div class="sd-hint" id="qtyFeedback" aria-live="polite"></div>
                         </div>
 
-                        <!-- Voucher Table -->
-                        <div class="table-responsive border rounded mb-3 bg-white" style="max-height: 250px; overflow-y: auto;">
-                            <table class="table table-sm table-hover align-middle mb-0" id="voucherTable" style="font-size: 0.88rem;">
-                                <thead class="table-dark text-white sticky-top">
-                                    <tr>
-                                        <th class="ps-3 py-2">Medicine Name</th>
-                                        <th class="py-2">Batch</th>
-                                        <th class="text-end py-2">Discard Qty</th>
-                                        <th class="text-end py-2">Purchase Rate/Unit</th>
-                                        <th class="text-end py-2">Total Value</th>
-                                        <th class="text-center pe-3 py-2">Action</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    <tr>
-                                        <td colspan="6" class="text-center py-4 text-muted small">No items added to discard list yet.</td>
-                                    </tr>
-                                </tbody>
-                            </table>
-                        </div>
+                        <div id="voucherList"></div>
 
-                        <!-- Voucher Summary -->
-                        <div class="d-flex justify-content-between align-items-center bg-light p-2.5 rounded-3 mb-3 border">
-                            <span class="small text-muted fw-bold ps-2">Voucher Summary:</span>
-                            <div class="pe-2">
-                                <span class="badge bg-secondary me-2 px-2.5 py-1.5" style="font-size: 0.8rem;"><span id="voucherTotalItems">0</span> Item(s)</span>
-                                <span class="badge bg-danger px-2.5 py-1.5" style="font-size: 0.8rem;">Total Value: ₹<span id="voucherTotalValue">0.00</span></span>
-                            </div>
+                        <div class="sd-total">
+                            <span><span id="voucherTotalItems">0</span> item(s)</span>
+                            <span>Total loss value <b>₹<span id="voucherTotalValue">0.00</span></b></span>
                         </div>
                     </div>
 
-                    <!-- Single Edit Workspace (Hidden by default) -->
                     <div id="singleEditBlock" class="d-none">
-                        <div class="mb-3">
-                            <label class="form-label fw-semibold text-muted">Selected Item & Batch:</label>
-                            <div class="p-3 bg-light rounded border">
-                                <div class="fw-bold text-dark" id="editProductName"></div>
-                                <div class="text-secondary small mt-1">Batch: <span id="editBatchNo" class="badge bg-secondary"></span></div>
-                            </div>
+                        <div class="sd-panel">
+                            <div class="fw-bold" id="editProductName"></div>
+                            <div class="mt-1 small text-muted">Batch <span id="editBatchNo" class="sd-chip"></span></div>
                         </div>
                         <div class="mb-3">
-                            <label for="editQty" class="form-label fw-semibold">Discard Quantity:</label>
-                            <input type="number" id="editQty" class="form-control" min="1" placeholder="Enter quantity">
-                            <small class="text-muted d-block mt-1" id="editQtyFeedback" style="font-size: 0.72rem; font-weight: 600;"></small>
+                            <label for="editQty" class="form-label">Discard quantity</label>
+                            <input type="number" id="editQty" class="form-control" min="1" step="1">
+                            <div class="sd-hint" id="editQtyFeedback"></div>
                         </div>
                     </div>
 
-                    <!-- Common details -->
-                    <div class="row">
-                        <div class="col-12 mb-3">
-                            <label for="discardDate" class="form-label fw-semibold">Discard Date:</label>
+                    <div class="row g-3">
+                        <div class="col-12">
+                            <label for="discardDate" class="form-label">Discard date</label>
                             <input type="date" id="discardDate" class="form-control" required value="{{ today|date:'Y-m-d' }}">
                         </div>
-                    </div>
-
-                    <div class="mb-3">
-                        <label for="discardRemarks" class="form-label fw-semibold">Remarks / Reason (Common):</label>
-                        <textarea id="discardRemarks" class="form-control" rows="3" placeholder="Reason (e.g. Expired, Damaged, Broken)"></textarea>
+                        <div class="col-12">
+                            <label for="discardRemarks" class="form-label">Remarks / reason <span class="text-muted fw-normal">(applies to all items)</span></label>
+                            <textarea id="discardRemarks" class="form-control" rows="2" placeholder="Why is this stock being discarded?"></textarea>
+                            <div class="d-flex flex-wrap gap-2 mt-2">
+                                <button type="button" class="sd-reason">Expired</button>
+                                <button type="button" class="sd-reason">Damaged</button>
+                                <button type="button" class="sd-reason">Broken</button>
+                                <button type="button" class="sd-reason">Leakage</button>
+                            </div>
+                        </div>
                     </div>
                 </form>
             </div>
+            <div class="sd-foot">
+                <button type="button" class="btn btn-light" onclick="closeDrawer()">Cancel</button>
+                <button type="button" class="btn sd-btn" id="btnSubmitVoucher" onclick="saveDiscard()">Submit Discard Voucher</button>
+            </div>
+</div>
+
+<!-- Delete confirm -->
+<div class="modal fade sd-modal" id="deleteModal" tabindex="-1" aria-labelledby="deleteModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-sm">
+        <div class="modal-content">
+            <div class="modal-body">
+                <h5 class="fw-bold" id="deleteModalLabel">Delete this record?</h5>
+                <p class="small text-muted mb-0" id="deleteText"></p>
+            </div>
             <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
-                <button type="button" class="btn btn-danger" id="btnSubmitVoucher" onclick="saveDiscard()">Submit Discard Voucher</button>
+                <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn sd-btn" id="btnConfirmDelete" onclick="deleteDiscard()">Delete</button>
             </div>
         </div>
     </div>
 </div>
 
-<!-- Tom Select JS -->
+<div class="sd-toast" id="sdToast" role="alert"></div>
+
 <script src="https://cdn.jsdelivr.net/npm/tom-select@2.3.1/dist/js/tom-select.complete.min.js"></script>
 
 <script>
     function getCookie(name) {
-        let cookieValue = null;
-        if (document.cookie && document.cookie !== '') {
-            const cookies = document.cookie.split(';');
-            for (let i = 0; i < cookies.length; i++) {
-                const cookie = cookies[i].trim();
-                if (cookie.substring(0, name.length + 1) === (name + '=')) {
-                    cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
-                    break;
-                }
-            }
-        }
-        return cookieValue;
+        const match = document.cookie.split(';').map(c => c.trim()).find(c => c.startsWith(name + '='));
+        return match ? decodeURIComponent(match.substring(name.length + 1)) : null;
     }
 
+    const $ = id => document.getElementById(id);
+    const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const money = n => n.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2});
+    const modalFor = id => bootstrap.Modal.getOrCreateInstance($(id));
+
+    const batches = new Map();
     let batchTomSelect = null;
     let editSelectedBatchId = null;
-    let originalQty = 0;
     let voucherItems = [];
+    let pendingDeleteRow = null;
+    let toastTimer = null;
+    let allowDrawerClose = false;
 
-    document.addEventListener('DOMContentLoaded', function() {
-        // Initialize TomSelect for batch dropdown search
+    // Older Bootstrap 5 has no "static" backdrop for offcanvas, so block outside clicks here
+    function closeDrawer() {
+        allowDrawerClose = true;
+        bootstrap.Offcanvas.getOrCreateInstance($('discardModal')).hide();
+        allowDrawerClose = false;
+    }
+
+    function toast(message, isError = true) {
+        const t = $('sdToast');
+        t.textContent = message;
+        t.className = 'sd-toast show' + (isError ? ' error' : '');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => t.classList.remove('show'), 4000);
+    }
+
+    function expiryTag(expiry) {
+        if (!expiry) return '';
+        const today = new Date(); today.setHours(0, 0, 0, 0);
+        const days = Math.round((new Date(expiry + 'T00:00:00') - today) / 86400000);
+        if (days < 0) return '<span class="sd-tag expired">Expired</span>';
+        if (days <= 90) return '<span class="sd-tag soon">Expiring soon</span>';
+        return '';
+    }
+
+    function init() {
+        document.querySelectorAll('#batchSelect option[value]:not([value=""])').forEach(o => {
+            batches.set(o.value, {
+                name: o.dataset.name,
+                batchNo: o.dataset.batch,
+                available: parseInt(o.dataset.qty) || 0,
+                rate: (parseFloat(o.dataset.price) || 0) / (parseInt(o.dataset.factor) || 1),
+                expiry: o.dataset.expiry,
+                expiryLabel: o.dataset.expiryLabel
+            });
+        });
+
         batchTomSelect = new TomSelect('#batchSelect', {
             create: false,
-            placeholder: '-- Search Product Name / Batch --',
-            allowEmptyOption: true,
+            placeholder: 'Type product name or batch number',
             maxOptions: 200,
-            onChange: function(val) {
-                updateQtyLimit();
+            onChange: updateQtyLimit,
+            render: {
+                option: (data) => {
+                    const b = batches.get(data.value);
+                    if (!b) return `<div>${esc(data.text)}</div>`;
+                    return `<div><div class="fw-semibold">${esc(b.name)}${expiryTag(b.expiry)}</div>
+                        <div class="small text-muted">Batch ${esc(b.batchNo)} · Stock ${b.available} · Exp ${esc(b.expiryLabel || '—')}</div></div>`;
+                }
             }
         });
-    });
+
+        $('discardModal').addEventListener('hide.bs.offcanvas', e => {
+            if (!allowDrawerClose) e.preventDefault();
+        });
+        $('discardQty').addEventListener('keydown', e => {
+            if (e.key === 'Enter') { e.preventDefault(); addVoucherItem(); }
+        });
+        document.querySelectorAll('.sd-reason').forEach(btn => btn.addEventListener('click', () => {
+            $('discardRemarks').value = btn.textContent;
+            syncReasons();
+        }));
+        $('discardRemarks').addEventListener('input', syncReasons);
+        ['logSearch', 'fromDate', 'toDate'].forEach(id => $(id).addEventListener('input', filterLog));
+        $('clearFilters').addEventListener('click', () => {
+            ['logSearch', 'fromDate', 'toDate'].forEach(id => $(id).value = '');
+            activeReason = null;
+            filterLog();
+        });
+        $('reasonLegend').addEventListener('click', e => {
+            const btn = e.target.closest('button');
+            if (!btn) return;
+            activeReason = activeReason === btn.dataset.cat ? null : btn.dataset.cat;
+            filterLog();
+        });
+        filterLog();
+    }
+
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+    else init();
+
+    function syncReasons() {
+        const value = $('discardRemarks').value.trim();
+        document.querySelectorAll('.sd-reason').forEach(b => b.classList.toggle('active', b.textContent === value));
+    }
+
+    const REASONS = [['expired', 'Expired', /expir/i], ['damaged', 'Damaged', /damag/i], ['broken', 'Broken', /brok|break/i], ['leakage', 'Leakage', /leak/i], ['other', 'Other', /./]];
+    const categoryOf = text => (REASONS.find(r => r[2].test(text)) || REASONS[4])[0];
+    let activeReason = null;
+
+    // Segments show units per reason for the current search/date selection
+    function renderReasons(totals) {
+        const sum = Object.values(totals).reduce((a, b) => a + b, 0);
+        const used = REASONS.filter(([key]) => totals[key] || key === activeReason);
+        $('reasonBar').innerHTML = used.map(([key]) => `<i data-cat="${key}" style="width:${sum ? (totals[key] || 0) / sum * 100 : 0}%;background:var(--c)"></i>`).join('');
+        $('reasonLegend').innerHTML = used.map(([key, label]) => `<button type="button" data-cat="${key}" aria-pressed="${key === activeReason}"><span class="sd-dot"></span>${label} · ${totals[key] || 0}</button>`).join('');
+    }
+
+    function filterLog() {
+        const q = $('logSearch').value.trim().toLowerCase();
+        const from = $('fromDate').value, to = $('toDate').value;
+        const rows = document.querySelectorAll('.log-row');
+        const products = new Set();
+        const totals = {};
+        let shown = 0, units = 0;
+
+        rows.forEach(row => {
+            const d = row.dataset;
+            const cat = categoryOf(d.remarks);
+            row.dataset.cat = cat;
+            const inRange = (!q || `${d.product} ${d.batch} ${d.remarks}`.toLowerCase().includes(q))
+                && (!from || d.date >= from) && (!to || d.date <= to);
+            if (inRange) totals[cat] = (totals[cat] || 0) + (parseInt(d.qty) || 0);
+            const match = inRange && (!activeReason || cat === activeReason);
+            row.classList.toggle('d-none', !match);
+            if (match) {
+                shown++;
+                units += parseInt(d.qty) || 0;
+                products.add(d.product);
+            }
+        });
+
+        renderReasons(totals);
+        $('statRecords').textContent = shown;
+        $('statUnits').textContent = units.toLocaleString('en-IN');
+        $('statProducts').textContent = products.size;
+        $('logEmpty').classList.toggle('d-none', shown > 0);
+        $('logEmptyText').textContent = rows.length ? 'No records match these filters.' : 'No stock discard logs found.';
+    }
+
+    // Stock still free for a batch after what is already in the voucher
+    function remaining(batchId) {
+        const added = voucherItems.find(i => i.batch_id === batchId);
+        return batches.get(batchId).available - (added ? added.quantity : 0);
+    }
 
     function updateQtyLimit() {
-        const qtyInput = document.getElementById('discardQty');
-        const feedback = document.getElementById('qtyFeedback');
-        
-        if (!batchTomSelect) return;
         const val = batchTomSelect.getValue();
-        if (!val) {
-            qtyInput.max = "";
-            feedback.textContent = "";
+        const input = $('discardQty');
+        if (!batches.has(val)) {
+            input.removeAttribute('max');
+            $('qtyFeedback').textContent = '';
             return;
         }
-
-        const option = document.querySelector(`#batchSelect option[value="${val}"]`);
-        if (option) {
-            let available = parseInt(option.getAttribute('data-qty')) || 0;
-            qtyInput.max = available;
-            feedback.textContent = `Max available: ${available}`;
-        }
+        const left = remaining(val);
+        input.max = left;
+        $('qtyFeedback').textContent = `Max available: ${left}`;
+        input.focus();
     }
 
     function addVoucherItem() {
-        if (!batchTomSelect) return;
         const val = batchTomSelect.getValue();
-        if (!val) {
-            alert("Please select a product batch first.");
-            return;
-        }
+        if (!batches.has(val)) return toast('Please select a product batch first.');
 
-        const qtyInput = document.getElementById('discardQty');
-        const qty = parseInt(qtyInput.value) || 0;
-        if (qty <= 0) {
-            alert("Please enter a valid quantity greater than 0.");
-            return;
-        }
+        const qty = Number($('discardQty').value);
+        if (!Number.isInteger(qty) || qty <= 0) return toast('Please enter a whole quantity greater than 0.');
 
-        const option = document.querySelector(`#batchSelect option[value="${val}"]`);
-        if (!option) return;
+        const left = remaining(val);
+        if (qty > left) return toast(`Only ${left} units are available in this batch.`);
 
-        const available = parseInt(option.getAttribute('data-qty')) || 0;
-        const name = option.getAttribute('data-name');
-        const batchNo = option.getAttribute('data-batch');
-        const price = parseFloat(option.getAttribute('data-price')) || 0;
-        const factor = parseInt(option.getAttribute('data-factor')) || 1;
-        const ratePerUnit = price / factor;
-        const totalValue = qty * ratePerUnit;
+        const b = batches.get(val);
+        const existing = voucherItems.find(i => i.batch_id === val);
+        if (existing) existing.quantity += qty;
+        else voucherItems.push({ batch_id: val, quantity: qty });
 
-        // Check if already in list
-        const existingIdx = voucherItems.findIndex(item => item.batch_id === val);
-        if (existingIdx > -1) {
-            const newQty = voucherItems[existingIdx].quantity + qty;
-            if (newQty > available) {
-                alert(`Cannot add. Combined quantity (${newQty}) exceeds available stock (${available}).`);
-                return;
-            }
-            voucherItems[existingIdx].quantity = newQty;
-            voucherItems[existingIdx].total_value = newQty * ratePerUnit;
-        } else {
-            if (qty > available) {
-                alert(`Quantity cannot exceed available stock: ${available}`);
-                return;
-            }
-            voucherItems.push({
-                batch_id: val,
-                name: name,
-                batch_no: batchNo,
-                available_stock: available,
-                quantity: qty,
-                price: price,
-                factor: factor,
-                rate_per_unit: ratePerUnit,
-                total_value: totalValue
-            });
-        }
-
-        // Reset inputs
-        batchTomSelect.setValue("");
-        qtyInput.value = "";
-        document.getElementById('qtyFeedback').textContent = "";
-
-        // Re-render
+        batchTomSelect.clear();
+        $('discardQty').value = '';
         renderVoucherTable();
+        batchTomSelect.focus();
     }
 
     function removeVoucherItem(index) {
         voucherItems.splice(index, 1);
         renderVoucherTable();
+        updateQtyLimit();
     }
 
     function renderVoucherTable() {
-        const tbody = document.querySelector('#voucherTable tbody');
-        tbody.innerHTML = '';
-        
-        if (voucherItems.length === 0) {
-            tbody.innerHTML = `
-                <tr>
-                    <td colspan="6" class="text-center py-4 text-muted small">No items added to discard list yet.</td>
-                </tr>
-            `;
-            document.getElementById('voucherTotalItems').textContent = '0';
-            document.getElementById('voucherTotalValue').textContent = '0.00';
-            return;
-        }
+        let total = 0;
+        const rows = voucherItems.map((item, index) => {
+            const b = batches.get(item.batch_id);
+            const value = item.quantity * b.rate;
+            total += value;
+            return `<div class="sd-item">
+                <div class="flex-grow-1">
+                    <div class="fw-semibold">${esc(b.name)}</div>
+                    <div class="small text-muted">Batch ${esc(b.batchNo)} · ${item.quantity} × ₹${money(b.rate)}</div>
+                </div>
+                <div class="fw-bold text-nowrap">₹${money(value)}</div>
+                <button type="button" class="sd-icon-btn danger" onclick="removeVoucherItem(${index})" aria-label="Remove item"><i class="bi bi-x-lg"></i></button>
+            </div>`;
+        }).join('');
 
-        let totalValue = 0;
-
-        voucherItems.forEach((item, index) => {
-            totalValue += item.total_value;
-
-            const tr = document.createElement('tr');
-            tr.innerHTML = `
-                <td class="ps-3 fw-bold text-dark">${item.name}</td>
-                <td><span class="badge bg-light text-secondary border">${item.batch_no}</span></td>
-                <td class="text-end fw-bold">${item.quantity} Units</td>
-                <td class="text-end text-muted">₹${item.rate_per_unit.toFixed(2)}</td>
-                <td class="text-end fw-bold text-danger">₹${item.total_value.toFixed(2)}</td>
-                <td class="text-center pe-3">
-                    <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 border-0" onclick="removeVoucherItem(${index})">
-                        <i class="fas fa-trash-alt"></i>
-                    </button>
-                </td>
-            `;
-            tbody.appendChild(tr);
-        });
-
-        document.getElementById('voucherTotalItems').textContent = voucherItems.length;
-        document.getElementById('voucherTotalValue').textContent = totalValue.toFixed(2);
+        $('voucherList').innerHTML = rows ||
+            '<div class="sd-empty"><i class="bi bi-basket"></i>No items yet. Select a batch and press Add.</div>';
+        $('voucherTotalItems').textContent = voucherItems.length;
+        $('voucherTotalValue').textContent = money(total);
+        if (!$('discardId').value) $('btnSubmitVoucher').disabled = voucherItems.length === 0;
     }
 
     function openAddModal() {
-        document.getElementById('discardId').value = "";
-        document.getElementById('discardQty').value = "";
-        document.getElementById('qtyFeedback').textContent = "";
-        document.getElementById('discardRemarks').value = "";
-        document.getElementById('discardDate').value = "{{ today|date:'Y-m-d' }}";
-        
+        $('discardId').value = '';
+        $('discardQty').value = '';
+        $('discardRemarks').value = '';
+        $('discardDate').value = "{{ today|date:'Y-m-d' }}";
         voucherItems = [];
+        batchTomSelect.clear();
+        updateQtyLimit();
+        syncReasons();
+        $('voucherAddBlock').classList.remove('d-none');
+        $('singleEditBlock').classList.add('d-none');
+        $('discardModalLabel').textContent = 'Record Discarded Items';
+        $('btnSubmitVoucher').textContent = 'Submit Discard Voucher';
         renderVoucherTable();
-        
-        if (batchTomSelect) {
-            batchTomSelect.setValue("");
-            batchTomSelect.enable();
-        }
-        
-        document.getElementById('voucherAddBlock').classList.remove('d-none');
-        document.getElementById('singleEditBlock').classList.add('d-none');
-        
-        document.getElementById('discardModalLabel').textContent = "Record Discarded Items (Voucher)";
-        document.getElementById('btnSubmitVoucher').textContent = "Submit Discard Voucher";
-        
-        const modal = new bootstrap.Modal(document.getElementById('discardModal'));
-        modal.show();
+        bootstrap.Offcanvas.getOrCreateInstance($('discardModal')).show();
     }
 
-    function openEditModal(id, productName, batchNo, quantity, dateStr, remarks) {
-        document.getElementById('discardId').value = id;
-        document.getElementById('discardDate').value = dateStr;
-        document.getElementById('discardRemarks').value = remarks;
-        
-        editSelectedBatchId = null;
-        originalQty = parseInt(quantity) || 0;
-        
-        const options = document.querySelectorAll('#batchSelect option');
-        for (let opt of options) {
-            const name = opt.getAttribute('data-name');
-            const batch = opt.getAttribute('data-batch');
-            if (name === productName && batch === batchNo) {
-                editSelectedBatchId = opt.value;
-                break;
-            }
-        }
+    function openEditModal(button) {
+        const d = button.closest('.log-row').dataset;
+        const originalQty = parseInt(d.qty) || 0;
 
-        document.getElementById('voucherAddBlock').classList.add('d-none');
-        document.getElementById('singleEditBlock').classList.remove('d-none');
-        
-        document.getElementById('editProductName').textContent = productName;
-        document.getElementById('editBatchNo').textContent = batchNo;
+        $('discardId').value = d.id;
+        $('discardDate').value = d.date;
+        $('discardRemarks').value = d.remarks;
+        syncReasons();
 
-        // update qty limit logic for edit input
-        const editQtyInput = document.getElementById('editQty');
-        const editFeedback = document.getElementById('editQtyFeedback');
-        editQtyInput.value = quantity;
+        const found = [...batches].find(([, b]) => b.name === d.product && b.batchNo === d.batch);
+        editSelectedBatchId = found ? found[0] : null;
+        const max = found ? found[1].available + originalQty : originalQty;
 
-        if (editSelectedBatchId) {
-            const option = document.querySelector(`#batchSelect option[value="${editSelectedBatchId}"]`);
-            if (option) {
-                let available = parseInt(option.getAttribute('data-qty')) || 0;
-                available += originalQty;
-                editQtyInput.max = available;
-                editFeedback.textContent = `Max available: ${available}`;
-            }
-        } else {
-            editQtyInput.max = originalQty;
-            editFeedback.textContent = `Batch no longer available. Max limit: ${originalQty}`;
-        }
+        $('editProductName').textContent = d.product;
+        $('editBatchNo').textContent = d.batch;
+        $('editQty').value = originalQty;
+        $('editQty').max = max;
+        $('editQtyFeedback').textContent = found
+            ? `Max available: ${max}`
+            : 'This batch is no longer in active stock, so the record cannot be edited. Delete it and create a new one.';
 
-        document.getElementById('discardModalLabel').textContent = "Edit Discard Record";
-        document.getElementById('btnSubmitVoucher').textContent = "Save Changes";
-        
-        const modal = new bootstrap.Modal(document.getElementById('discardModal'));
-        modal.show();
+        $('voucherAddBlock').classList.add('d-none');
+        $('singleEditBlock').classList.remove('d-none');
+        $('discardModalLabel').textContent = 'Edit Discard Record';
+        $('btnSubmitVoucher').textContent = 'Save Changes';
+        $('btnSubmitVoucher').disabled = !found;
+        bootstrap.Offcanvas.getOrCreateInstance($('discardModal')).show();
     }
 
     async function saveDiscard() {
-        const discardId = document.getElementById('discardId').value;
-        const discardDate = document.getElementById('discardDate').value;
-        const remarks = document.getElementById('discardRemarks').value;
-        
-        let payload = {};
-        
+        const discardId = $('discardId').value;
+        const discardDate = $('discardDate').value;
+        const remarks = $('discardRemarks').value;
+        if (!discardDate) return toast('Please choose a discard date.');
+
+        let payload;
         if (discardId) {
-            // Edit Mode - single item submission
-            const qty = parseInt(document.getElementById('editQty').value) || 0;
-            if (qty <= 0) {
-                alert("Quantity must be greater than 0.");
-                return;
-            }
-            const maxQty = parseInt(document.getElementById('editQty').max);
-            if (maxQty && qty > maxQty) {
-                alert(`Quantity cannot exceed available limit: ${maxQty}`);
-                return;
-            }
-            if (!editSelectedBatchId) {
-                alert("Original batch not found. Cannot modify batch. Try deleting and creating a new record.");
-                return;
-            }
-            
-            payload = {
-                discard_id: discardId,
-                batch_id: editSelectedBatchId,
-                quantity: qty,
-                discard_date: discardDate,
-                remarks: remarks
-            };
+            const qty = Number($('editQty').value);
+            const maxQty = parseInt($('editQty').max);
+            if (!Number.isInteger(qty) || qty <= 0) return toast('Quantity must be a whole number greater than 0.');
+            if (qty > maxQty) return toast(`Quantity cannot exceed available limit: ${maxQty}`);
+            if (!editSelectedBatchId) return toast('Original batch not found.');
+            payload = { discard_id: discardId, batch_id: editSelectedBatchId, quantity: qty, discard_date: discardDate, remarks };
         } else {
-            // Add Mode - multi-item voucher submission
-            if (voucherItems.length === 0) {
-                alert("Please add at least one product batch to the discard list before submitting.");
-                return;
-            }
-            
-            payload = {
-                discard_date: discardDate,
-                remarks: remarks,
-                items: voucherItems.map(item => ({
-                    batch_id: item.batch_id,
-                    quantity: item.quantity
-                }))
-            };
+            if (!voucherItems.length) return toast('Please add at least one product batch.');
+            payload = { discard_date: discardDate, remarks, items: voucherItems };
         }
+
+        const btn = $('btnSubmitVoucher');
+        const label = btn.textContent;
+        btn.disabled = true;   // stops double submission
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Saving…';
 
         try {
             const res = await fetch('/stock/discard/', {
@@ -489,21 +541,29 @@
                 body: JSON.stringify(payload)
             });
             const data = await res.json();
-            if (data.success) {
-                location.reload();
-            } else {
-                alert("Error: " + (data.error || "Failed to save discard voucher"));
-            }
+            if (data.success) return location.reload();
+            toast('Error: ' + (data.error || 'Failed to save discard voucher'));
         } catch (e) {
-            alert("Failed to submit request.");
+            toast('Failed to submit request.');
         }
+        btn.disabled = false;
+        btn.textContent = label;
     }
 
-    async function deleteDiscard(id) {
-        if (!confirm("Are you sure you want to delete this log? The discarded quantity will be added back to active stock.")) return;
+    function askDelete(button) {
+        pendingDeleteRow = button.closest('.log-row');
+        const d = pendingDeleteRow.dataset;
+        $('deleteText').textContent = `${d.qty} units of ${d.product} (batch ${d.batch}) will be added back to active stock.`;
+        modalFor('deleteModal').show();
+    }
+
+    async function deleteDiscard() {
+        const row = pendingDeleteRow;
+        if (!row) return;
+        $('btnConfirmDelete').disabled = true;
 
         try {
-            const res = await fetch(`/stock/discard/${id}/delete/`, {
+            const res = await fetch(`/stock/discard/${row.dataset.id}/delete/`, {
                 method: 'DELETE',
                 headers: {
                     'X-CSRFToken': getCookie('csrftoken') || '{{ csrf_token }}',
@@ -512,19 +572,16 @@
             });
             const data = await res.json();
             if (data.success) {
-                // Fade out row
-                const row = document.getElementById(`discard-row-${id}`);
-                if (row) {
-                    row.style.transition = "all 0.4s ease";
-                    row.style.opacity = "0";
-                    setTimeout(() => row.remove(), 400);
-                }
-            } else {
-                alert("Error: " + (data.error || "Failed to delete"));
+                // Reload so the batch stock in the dropdown is correct too
+                location.reload();
+                return;
             }
+            toast('Error: ' + (data.error || 'Failed to delete'));
         } catch (e) {
-            alert("Failed to send delete request.");
+            toast('Failed to send delete request.');
         }
+        $('btnConfirmDelete').disabled = false;
+        modalFor('deleteModal').hide();
     }
 </script>
 {% endblock %}

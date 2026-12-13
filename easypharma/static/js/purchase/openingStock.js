@@ -31,6 +31,8 @@
         openModals.forEach(modal => {
             if (modal.id === 'quickAddModal') {
                 modal.style.zIndex = '1050';
+            } else if (modal.id === 'editProductModal' || modal.id === 'editItemModal' || modal.id === 'masterAddModal') {
+                modal.style.zIndex = '1070';
             }
         });
 
@@ -163,7 +165,7 @@
         }
 
         // Stacked Modal Fix for nested modals (Quick Add, Master Add, Edit Item) over OCR Modal
-        ['quickAddModal', 'masterAddModal', 'editItemModal'].forEach(id => {
+        ['quickAddModal', 'masterAddModal', 'editItemModal', 'editProductModal'].forEach(id => {
             const modalEl = document.getElementById(id);
             if (!modalEl) return;
 
@@ -412,11 +414,61 @@ function addOpeningItem() {
 }
 
 // ==================== EDIT ITEM MODAL ====================
+// Always builds the edit popup here, directly under <body>. A copy inside a page
+// template can end up hidden by its parent, leaving only the dark backdrop.
+function ensureEditItemModal() {
+    if (document.querySelector('body > #editItemModal[data-built="js"]')) return;
+    document.querySelectorAll('#editItemModal').forEach(el => el.remove());
+
+    const field = (id, label, type = 'text', col = 'col-6') => `
+        <div class="${col}">
+            <label for="${id}" class="form-label small fw-bold mb-1">${label}</label>
+            <input type="${type}" id="${id}" class="form-control" ${type === 'number' ? 'min="0" step="any"' : ''}>
+        </div>`;
+
+    document.body.insertAdjacentHTML('beforeend', `
+        <div class="modal fade" id="editItemModal" data-built="js" tabindex="-1" aria-hidden="true">
+            <div class="modal-dialog modal-dialog-centered">
+                <form class="modal-content" onsubmit="event.preventDefault(); saveEditedItem();">
+                    <div class="modal-header">
+                        <h5 class="modal-title">Edit Item</h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    </div>
+                    <div class="modal-body">
+                        <input type="hidden" id="editModalIndex">
+                        <div class="row g-3">
+                            ${field('editModalProductName', 'Medicine', 'text', 'col-12')}
+                            ${field('editModalBatch', 'Batch No.')}
+                            ${field('editModalExpiry', 'Expiry')}
+                            ${field('editModalQty', 'Qty', 'number')}
+                            ${field('editModalMrp', 'MRP', 'number')}
+                            ${field('editModalPrice', 'Pur Rate', 'number')}
+                            ${field('editModalTax', 'GST %', 'number')}
+                        </div>
+                        <div class="d-flex justify-content-between mt-3 fw-bold">
+                            <span>Total</span><span id="editModalTotalDisplay">₹0.00</span>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                        <button type="submit" class="btn btn-primary">Update Item</button>
+                    </div>
+                </form>
+            </div>
+        </div>`);
+
+    document.getElementById('editModalProductName').readOnly = true;
+    ['editModalQty', 'editModalPrice', 'editModalTax'].forEach(id => {
+        document.getElementById(id).addEventListener('input', updateEditModalTotal);
+    });
+}
+
 // Opens a modal pre-filled with the item's data so it can be edited
 window.editOpeningItem = function(idx) {
     const item = openingItems[idx];
     if (!item) return;
 
+    ensureEditItemModal();
     document.getElementById('editModalIndex').value = idx;
     document.getElementById('editModalProductName').value = item.product_name || '';
     document.getElementById('editModalBatch').value = item.batch_number || '';
@@ -545,8 +597,10 @@ window.removeOpeningItem = function(idx) {
 function updateSummary() {
     let subTotal = 0, taxTotal = 0;
     openingItems.forEach(item => {
-        subTotal += (item.quantity * item.purchase_price);
-        taxTotal += (item.tax_amount || 0);
+        const lineAmount = item.quantity * item.purchase_price;
+        item.tax_amount = lineAmount * ((parseFloat(item.tax_percentage) || 0) / 100);
+        subTotal += lineAmount;
+        taxTotal += item.tax_amount;
     });
     const grand = subTotal + taxTotal;
 
@@ -1208,37 +1262,71 @@ document.addEventListener('DOMContentLoaded', () => {
 
 // ==================== EDIT PRODUCT MODAL LOGIC ====================
 window.openEditProductModal = function() {
-    if (!selectedProductForAdd) { showToast('Select a product first', 'error'); return; }
+    if (!selectedProductForAdd) {
+        showToast('Select a product first', 'error');
+        return;
+    }
+
+    const modalEl = document.getElementById('editProductModal');
+    if (!modalEl) {
+        console.error('[Opening Stock] #editProductModal was not found. Check edit_product_modal.html include.');
+        showToast('Edit Product modal not found. Please refresh the page.', 'error');
+        return;
+    }
+
+    // Bootstrap modals should be direct children of <body> to avoid
+    // parent stacking-context / overflow clipping issues.
+    if (modalEl.parentElement !== document.body) {
+        document.body.appendChild(modalEl);
+    }
+
     const p = selectedProductForAdd;
+    const setValue = (id, value) => {
+        const el = document.getElementById(id);
+        if (el) el.value = value ?? '';
+    };
 
-    document.getElementById('editProdId').value      = p.id;
-    document.getElementById('editProdName').value    = p.name;
-    document.getElementById('editProdPacking').value = p.packing || '';
-    document.getElementById('editProdConv').value    = p.conversion_factor || 1;
-    document.getElementById('editProdHsn').value     = p.hsn_code || '';
-    document.getElementById('editProdSubtitle').textContent =
-        'Editing: ' + p.name + ' — changes apply instantly';
-    document.getElementById('editProdFeedback').style.display = 'none';
+    setValue('editProdId', p.id);
+    setValue('editProdName', p.name);
+    setValue('editProdPacking', p.packing || '');
+    setValue('editProdConv', p.conversion_factor || 1);
+    setValue('editProdHsn', p.hsn_code || '');
 
-    // Pre-select Tax
+    const subtitle = document.getElementById('editProdSubtitle');
+    if (subtitle) subtitle.textContent = 'Editing: ' + p.name + ' — changes apply instantly';
+
+    const feedback = document.getElementById('editProdFeedback');
+    if (feedback) feedback.style.display = 'none';
+
     const taxSel = document.getElementById('editProdTax');
-    let matched = false;
-    Array.from(taxSel.options).forEach(opt => {
-        const rate = parseFloat(opt.dataset.rate);
-        if (!isNaN(rate) && rate === parseFloat(p.tax_rate || p.tax)) {
-            taxSel.value = opt.value;
-            matched = true;
-        }
-    });
-    if (!matched) taxSel.value = '';
+    if (taxSel) {
+        let matched = false;
+        Array.from(taxSel.options).forEach(opt => {
+            const rate = parseFloat(opt.dataset.rate);
+            if (!isNaN(rate) && rate === parseFloat(p.tax_rate ?? p.tax)) {
+                taxSel.value = opt.value;
+                matched = true;
+            }
+        });
+        if (!matched) taxSel.value = '';
+    }
 
-    // Pre-select Schedule & Company
-    const schedSel = document.getElementById('editProdSchedule');
-    schedSel.value = p.schedule_id || '';
-    const compSel = document.getElementById('editProdCompany');
-    compSel.value = p.company_id || '';
+    setValue('editProdSchedule', p.schedule_id || '');
+    setValue('editProdCompany', p.company_id || '');
 
-    bootstrap.Modal.getOrCreateInstance(document.getElementById('editProductModal')).show();
+    if (!window.bootstrap || !bootstrap.Modal) {
+        console.error('[Opening Stock] Bootstrap Modal JS is not loaded.');
+        showToast('Modal library not loaded. Please refresh the page.', 'error');
+        return;
+    }
+
+    // Initialize once; the show.bs.modal handler above assigns the correct
+    // z-index when this is opened over another modal (e.g. OCR).
+    bootstrap.Modal.getOrCreateInstance(modalEl, {
+        backdrop: true,
+        keyboard: true,
+        focus: true
+    }).show();
 };
 
 window.saveEditProduct = async function() {

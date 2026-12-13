@@ -26,7 +26,7 @@ from easypharma.models.doctor import DoctorModel
 from easypharma.models.print_setup import PrintSetup
 from easypharma.models.stock import StockBatch, StockDiscard
 from easypharma.dashboard_cache import invalidate_dashboard_context
-from easypharma.views.reports import DailySaleReportView, _stock_report_cache_version_key
+from easypharma.views.reports import DailySaleReportView, StockReportView, _stock_report_cache_version_key
 from easypharma.views.utility import ExpiredStockView, StockMismatchView
 from easypharma.views.purchase import (
     OpeningStockEntryView,
@@ -154,6 +154,61 @@ class DailySaleReportViewTests(TestCase):
         self.assertEqual(context['daily_stats']['gross_total_amount'], Decimal('1000.00'))
         self.assertEqual(context['daily_stats']['total_return_amount'], Decimal('200.00'))
         self.assertEqual(context['daily_stats']['total_amount'], Decimal('800.00'))
+
+
+class StockReportExpiredBatchTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username='expired-report-owner',
+            user_type='tenant_owner',
+            password='secret123',
+        )
+        self.tenant = Tenant.objects.create(
+            name='Expired Report Tenant',
+            subdomain='expiredreport',
+            pharmacy_name='Expired Report Pharmacy',
+            address='Test Address',
+            phone='1234567890',
+            city='Test City',
+            license_number='LIC-EXPIRED-REPORT',
+            owner=self.user,
+        )
+        product = Products.objects.create(
+            tenant=self.tenant,
+            product_name='Expired Report Medicine',
+            product_hsn_code='3004',
+            conversion_factor=150,
+        )
+        StockBatch.objects.create(
+            tenant=self.tenant,
+            product=product,
+            batch_number='EXPIRED-REPORT-BATCH',
+            expiry_date=timezone.localdate().replace(day=1) - timedelta(days=1),
+            purchase_price=Decimal('10.00'),
+            mrp=Decimal('60.00'),
+            initial_quantity=30,
+            current_quantity=30,
+        )
+        self.factory = RequestFactory()
+
+    def test_expired_physical_stock_is_marked_not_saleable_in_html_and_csv(self):
+        html_request = self.factory.get('/reports/stock/', {'search': 'Expired Report Medicine'})
+        html_request.user = self.user
+        html_request.tenant = self.tenant
+        csv_request = self.factory.get(
+            '/reports/stock/',
+            {'search': 'Expired Report Medicine', 'csv': '1'},
+        )
+        csv_request.user = self.user
+        csv_request.tenant = self.tenant
+
+        with patch('easypharma.views.reports._stock_report_cache_enabled', return_value=False):
+            html_response = StockReportView().get(html_request)
+            csv_response = StockReportView().get(csv_request)
+
+        self.assertContains(html_response, 'Expired - Not saleable in POS')
+        self.assertContains(html_response, 'Physical Stock (Units)')
+        self.assertContains(csv_response, 'Expired - Not saleable in POS')
 
 
 class PrintInvoiceViewTests(TestCase):
@@ -284,6 +339,71 @@ class SalesReturnFlowTests(TestCase):
         self.assertContains(response, 'batchSelectModal')
         self.assertContains(response, 'Select stock batch')
         self.assertContains(response, 'batchSelectList')
+
+    def create_expired_pos_batch(self, product_name, batch_number):
+        product = Products.objects.create(
+            tenant=self.tenant,
+            product_name=product_name,
+            product_hsn_code='3004',
+        )
+        return StockBatch.objects.create(
+            tenant=self.tenant,
+            product=product,
+            batch_number=batch_number,
+            expiry_date=timezone.localdate().replace(day=1) - timedelta(days=1),
+            purchase_price=Decimal('100.00'),
+            mrp=Decimal('200.00'),
+            initial_quantity=100,
+            current_quantity=100,
+        )
+
+    def post_pos_sale(self, product, batch_id=None):
+        item = {
+            'product_id': product.id,
+            'quantity': 1,
+            'price': 100,
+        }
+        if batch_id is not None:
+            item['batch_id'] = batch_id
+        data = {
+            'date': timezone.localdate().isoformat(),
+            'patient_name': 'Test Patient',
+            'patient_address': 'Test Address',
+            'doctor_name': '',
+            'payment_mode': 'Cash',
+            'sub_total': 100,
+            'tax_amount': 0,
+            'discount_amount': 0,
+            'total_amount': 100,
+            'items': [item],
+        }
+        request = self.factory.post('/pos/', json.dumps(data), content_type='application/json')
+        request.tenant = self.tenant
+        request.user = self.user
+        return POSView().post(request)
+
+    def test_pos_sale_rejects_an_expired_batch(self):
+        expired_batch = self.create_expired_pos_batch('Expired Test Medicine', 'BATCH-EXPIRED')
+        response = self.post_pos_sale(expired_batch.product, expired_batch.id)
+        result = json.loads(response.content)
+        self.assertFalse(result['success'])
+        self.assertIn('expired', result['error'].lower())
+        expired_batch.refresh_from_db()
+        self.assertEqual(expired_batch.current_quantity, 100)
+        self.assertEqual(SaleInvoice.objects.filter(tenant=self.tenant).count(), 1)
+
+    def test_pos_sale_without_batch_id_does_not_fallback_to_expired_stock(self):
+        expired_batch = self.create_expired_pos_batch(
+            'Expired Fallback Medicine',
+            'BATCH-EXPIRED-FALLBACK',
+        )
+        response = self.post_pos_sale(expired_batch.product)
+        result = json.loads(response.content)
+        self.assertFalse(result['success'])
+        self.assertIn('no stock available', result['error'].lower())
+        expired_batch.refresh_from_db()
+        self.assertEqual(expired_batch.current_quantity, 100)
+        self.assertEqual(SaleInvoice.objects.filter(tenant=self.tenant).count(), 1)
 
     def post_return(self, data):
         request = self.factory.post('/pos/returns/create/', data)

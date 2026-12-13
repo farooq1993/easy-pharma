@@ -6,7 +6,7 @@
     <div class="row align-items-center mb-4">
         <div class="col">
             <h2 class="fw-bold mb-0">Stock Inventory Report</h2>
-            <p class="text-muted small">Real-time tracking of medicine batches and quantities.</p>
+            <p class="text-muted small">Expired stock remains listed for inventory tracking but cannot be sold in POS.</p>
         </div>
         <div class="col-12 col-lg-auto mt-3 mt-lg-0">
             <div class="d-flex flex-wrap align-items-center gap-2">
@@ -53,7 +53,7 @@
             <div class="col-12 col-md-4">
                 <div class="card border-0 shadow-sm rounded-4 bg-success text-white">
                     <div class="card-body p-3 p-md-4">
-                        <div class="small opacity-75 text-uppercase fw-bold">Active Batches</div>
+                        <div class="small opacity-75 text-uppercase fw-bold">Batches with Stock</div>
                         <div class="h2 fw-bold mb-0">{{ page_obj.paginator.count }}</div>
                     </div>
                 </div>
@@ -98,7 +98,7 @@
                                 <th>Packing</th>
                                 <th>Batch No.</th>
                                 <th>Expiry</th>
-                                <th>Current Stock (Units)</th>
+                                <th>Physical Stock (Units)</th>
                                 <th>MRP Rate (Unit)</th>
                                 <th>Status</th>
                                 <th class="text-end pe-3 pe-md-4">Actions</th>
@@ -120,7 +120,9 @@
                                 </td>
                                 <td class="text-nowrap">₹{{ stock.mrp_rate_per_unit|floatformat:2 }}</td>
                                 <td>
-                                    {% if stock.current_quantity <= 0 %}
+                                    {% if stock.is_expired %}
+                                    <span class="badge bg-danger rounded-pill px-2 py-1">Expired - Not saleable in POS</span>
+                                    {% elif stock.current_quantity <= 0 %}
                                     <span class="badge bg-danger rounded-pill px-2 py-1">Out of Stock (0)</span>
                                     {% elif stock.current_quantity <= stock.product.conversion_factor %}
                                     <span class="badge bg-warning text-dark rounded-pill px-2 py-1">Low Stock</span>

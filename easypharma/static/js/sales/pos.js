@@ -928,7 +928,7 @@
     }
 
     function getSearchNavigationItems() {
-        return resultsDiv.querySelectorAll('.product-search-result:not(.out-of-stock)');
+        return resultsDiv.querySelectorAll('.product-search-result:not(.out-of-stock):not(.expired-product)');
     }
 
     let _posSearchCache = {};           // query → API data
@@ -1301,6 +1301,9 @@
                     const stock = Number(batch.stock !== undefined ? batch.stock : batch.current_quantity) || 0;
                     return stock > 0 && !isExpired(batch.expiry || batch.expiry_date);
                 });
+                const isExpiredProduct = batches.length > 0 && batches.every(batch =>
+                    isExpired(batch.expiry || batch.expiry_date)
+                );
                 const availableBatchCount = availableBatches.length;
                 const availableStockQuantity = availableBatches.reduce(
                     (total, batch) => total + (Number(batch.stock !== undefined ? batch.stock : batch.current_quantity) || 0),
@@ -1312,12 +1315,13 @@
                 productGroup.innerHTML = `
                     <div class="d-flex justify-content-between align-items-start mb-1">
                         <div class="flex-grow-1 pe-2">
-                            <div class="fw-bold text-dark h6 mb-0">${prodName}</div>
+                            <div class="fw-bold ${isExpiredProduct ? 'text-danger' : 'text-dark'} h6 mb-0">${prodName}</div>
                             <div class="mt-1">${contentBadge}${companyBadge}</div>
                             <div class="text-muted x-small mt-1">Packing: ${prodPacking} | Factor: ${prodFactor}</div>
                         </div>
                         <div class="d-flex flex-column align-items-end gap-1">
                             <span class="badge bg-info-soft text-info x-small">${batches.length} Batch(es)</span>
+                            ${isExpiredProduct ? '<span class="badge bg-danger"><i class="fas fa-ban me-1"></i>EXPIRED</span>' : ''}
                             <span class="product-selected-label badge bg-primary d-none"><i class="fas fa-check me-1"></i>Selected</span>
                             <div class="d-flex gap-1 mt-1">
                                 ${prodContent ? `<button class="btn btn-outline-secondary btn-sm rounded-pill x-small px-2" onclick="openSubstitutes(${product.id}, '${safeNameForSub}')"><i class="fas fa-exchange-alt me-1"></i>Alt</button>` : ''}
@@ -1326,13 +1330,17 @@
                         </div>
                     </div>
                     <div class="d-flex flex-wrap align-items-center gap-2 mt-2 small">
-                        <span class="text-muted">Earliest in-stock batch:</span>
+                        <span class="${isExpiredProduct ? 'text-danger fw-semibold' : 'text-muted'}">${isExpiredProduct ? 'Expired batch:' : 'Earliest in-stock batch:'}</span>
                         <span class="badge bg-success-subtle text-success border border-success-subtle">MRP ₹${previewMrp.toFixed(2)}</span>
-                        <span class="badge bg-light text-secondary border"><i class="far fa-clock me-1"></i>Exp: ${previewExpiry}</span>
+                        <span class="badge ${isExpiredProduct ? 'bg-danger text-white border-danger' : 'bg-light text-secondary border'}"><i class="far fa-clock me-1"></i>Exp: ${previewExpiry}${isExpiredProduct ? ' · EXPIRED' : ''}</span>
                         <span class="badge bg-primary-subtle text-primary border border-primary-subtle fs-6 fw-semibold">Stock Qty: ${availableStockQuantity}</span>
                         <span class="text-muted">${availableBatchCount} in-stock batch${availableBatchCount === 1 ? '' : 'es'}</span>
                     </div>
                 `;
+                if (isExpiredProduct) {
+                    productGroup.classList.add('expired-product');
+                    productGroup.setAttribute('aria-disabled', 'true');
+                }
                 const productData = compactProduct({
                     ...product,
                     name: prodName,
@@ -1343,11 +1351,11 @@
                     schedule: prodSchedule
                 });
                 const selectBatch = () => openBatchSelection(productData);
-                productGroup.setAttribute('role', 'option');
+                if (!isExpiredProduct) productGroup.setAttribute('role', 'option');
                 productGroup.setAttribute('aria-selected', 'false');
                 productGroup.tabIndex = -1;
                 productGroup.addEventListener('click', event => {
-                    if (!event.target.closest('button')) selectBatch();
+                    if (!isExpiredProduct && !event.target.closest('button')) selectBatch();
                 });
                 resultsDiv.appendChild(productGroup);
             });
@@ -1417,14 +1425,14 @@
             const stockDetails = document.createElement('span');
             stockDetails.className = 'col-md-3';
             const stockLabel = document.createElement('span');
-            stockLabel.className = `badge ${unavailable ? 'bg-secondary' : stock <= 5 ? 'bg-warning text-dark' : 'bg-success'}`;
+            stockLabel.className = `badge ${expired ? 'bg-danger' : stock <= 0 ? 'bg-secondary' : stock <= 5 ? 'bg-warning text-dark' : 'bg-success'}`;
             stockLabel.textContent = `${stock} in stock`;
             stockDetails.append(stockLabel);
 
             const actionDetails = document.createElement('span');
             actionDetails.className = 'col-md-2 text-md-end';
             const actionLabel = document.createElement('span');
-            actionLabel.className = `small fw-semibold ${unavailable ? 'text-muted' : 'text-success'}`;
+            actionLabel.className = `small fw-semibold ${expired ? 'text-danger' : unavailable ? 'text-muted' : 'text-success'}`;
             actionLabel.textContent = expired ? 'Expired' : stock <= 0 ? 'Out of stock' : 'Select';
             actionDetails.append(actionLabel);
 

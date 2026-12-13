@@ -1041,468 +1041,409 @@ def parse_products(rows):
 # ============================================================
 # 4. STOCK & BATCHES
 # ============================================================
+import re
+import time
+
+# _dbg, parse_expiry_date aur extract_conversion_and_type
+# aapke module me pehle se hone chahiye.
+
+JUNK_RE = re.compile(
+    r"PRODUCT NAME|\bP\.CODE\b|TULJAI MEDICALS|PRODUCTS TYPEWISE|"
+    r"\bCLOSE\b(?!-)|\bPAGE\s*(?:NO\b|[:.]|\d)|PROD\.TYPE|-----"
+)
+TYPE_RE = re.compile(r"PROD\.TYPE\s*:\s*\[?\]?([^\[\]:]+)")
+NUMBER_RE = re.compile(r"-?\d+(?:\.\d+)?")
+
+
+def _cell(value):
+    """Cell ko saaf string banao (None/NaN -> "", 1234.0 -> "1234")."""
+    if value is None or value != value:  # NaN apne barabar nahi hota
+        return ""
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value).strip()
+
+
+def _number(value):
+    """'Rs.1,250.50' -> 1250.5 ; number na mile to 0."""
+    m = NUMBER_RE.search(str(value).replace(",", ""))
+    return float(m.group()) if m else 0.0
+
+
+def _company(value):
+    """'12 CIPLA LTD 3' -> 'CIPLA LTD' ; sirf number ho to ""."""
+    value = re.sub(r"^\d+\s+", "", value.strip())
+    value = re.sub(r"\s+\d+$", "", value)
+    return value.upper() if re.search(r"[A-Za-z]", value) else ""
+
 
 def parse_stock_batches(rows):
-
     start_time = time.time()
-
-    _dbg(
-        "parse_stock_batches: starting with %d rows",
-        len(rows)
-    )
+    _dbg("parse_stock_batches: starting with %d rows", len(rows))
 
     if not rows:
-
-        _dbg(
-            "WARNING: parse_stock_batches received 0 rows!"
-        )
-
+        _dbg("WARNING: parse_stock_batches received 0 rows!")
         return []
 
     batches = []
+    code = name = company = ""
+    section_type = None  # None = PROD.TYPE abhi tak nahi mila
+    skipped = {"no_batch": 0, "too_short": 0, "junk": 0, "unknown": 0, "error": 0}
 
-    current_product_code = ""
-
-    current_product_name = ""
-
-    current_company = ""
-
-    current_type = "TABLET"
-
-    skipped_no_batch = 0
-
-    skipped_too_short = 0
-
-    skipped_junk = 0
-
-    for idx, r in enumerate(rows):
-
+    for idx, raw in enumerate(rows):
         try:
-
-            # =====================================================
-            # NORMALIZE ROW
-            # =====================================================
-
-            r = [str(x).strip() if x is not None else "" for x in r]
+            r = [_cell(x) for x in raw]
 
             if idx < 5:
-
-                _dbg(
-                    "NORMALIZED STOCK ROW %d = %s",
-                    idx,
-                    r
-                )
+                _dbg("NORMALIZED STOCK ROW %d = %s", idx, r)
 
             if len(r) < 2:
-
-                skipped_too_short += 1
-
+                skipped["too_short"] += 1
                 continue
 
             row_text = " ".join(r).upper()
 
-            # =====================================================
-            # SKIP JUNK ROWS
-            # =====================================================
-
-            junk_words = [
-                "PRODUCT NAME",
-                "P.CODE",
-                "TULJAI MEDICALS",
-                "PRODUCTS TYPEWISE",
-                "CLOSE",
-                "PAGE",
-                "PROD.TYPE",
-                "-----",
-            ]
-
-            if any(x in row_text for x in junk_words):
-
-                skipped_junk += 1
-
-                # Detect product type
-
-                type_match = re.search(
-                    r'PROD\.TYPE\s*:\s*\[?\]?([^\[\]\:]+)',
-                    row_text,
-                    re.IGNORECASE
-                )
-
-                if type_match:
-
-                    current_type = (
-                        type_match
-                        .group(1)
-                        .strip()
-                        .upper()
-                    )
-
-                    _dbg(
-                        "parse_stock_batches: product type changed to '%s'",
-                        current_type
-                    )
-
-                continue
-
-            # =====================================================
-            # PAD ROW
-            # =====================================================
-
-            row_cells = r + [""] * (7 - len(r))
-
-            # =====================================================
-            # FIND EXPIRY COLUMN
-            # =====================================================
-
-            expiry_idx = -1
-
-            for col_idx in range(len(row_cells)):
-
-                if parse_expiry_date(
-                    row_cells[col_idx]
-                ) is not None:
-
-                    expiry_idx = col_idx
-
-                    break
-
-            if expiry_idx == -1:
-                first_col = row_cells[0].strip()
-
-                if first_col.isdigit() and len(row_cells) >= 2:
-
-                    current_product_code = first_col
-
-                    current_product_name = row_cells[1].strip().upper()
-
-                skipped_no_batch += 1
-
-                continue
-
-            # =====================================================
-            # DETECT SHIFTED ROW
-            # =====================================================
-
-            if (
-                expiry_idx == 5
-                and len(row_cells) >= 9
-                and row_cells[0].strip().replace('.', '', 1).isdigit()
-            ):
-
-                # Separate-column format:
-                # P.Code | Product Name | Pack | M.R.P | Batch No | Expiry DT | Close | Total | Location
-                is_shifted = None
-            elif row_cells[0].strip() == "" and current_product_name:
-                is_shifted = True
-
-            elif expiry_idx in [2, 4]:
-                is_shifted = True
-
-            elif expiry_idx == 3:
-                is_shifted = False
-
-            # elif expiry_idx == 2:
-
-            #     is_shifted = True
-
-            # elif expiry_idx == 3:
-
-            #     is_shifted = False
-
-            else:
-
-                first_col = row_cells[0].strip()
-
-                is_shifted = (
-                    first_col
-                    .replace('.', '', 1)
-                    .isdigit()
-                    and expiry_idx == 2
-                )
-
-            # =====================================================
-            # SEPARATE-COLUMN ROW
-            # (P.Code | Product Name | Pack | M.R.P | Batch No | Expiry DT | Close | Total | Location)
-            # =====================================================
-
-            if is_shifted is None:
-
-                p_code = row_cells[0].strip()
-
-                p_name = row_cells[1].strip().upper()
-
-                mrp_str = row_cells[3]
-
-                batch_no = row_cells[4]
-
-                expiry_str = row_cells[5]
-
-                qty_str = row_cells[6]
-
-                company = (
-                    row_cells[-1]
-                    if row_cells else ""
-                )
-
-                current_product_code = p_code
-
-                current_product_name = p_name
-
-                current_company = (
-                    company
-                    or current_company
-                )
-
-            # =====================================================
-            # SHIFTED / CONTINUATION ROW
-            # =====================================================
-
-            elif is_shifted:
-                
-                p_code = current_product_code
-                p_name = current_product_name
-
-                if expiry_idx == 5 and row_cells[0].strip() == "":
-
-                    mrp_str = row_cells[3]
-                    batch_no = row_cells[4]
-                    expiry_str = row_cells[5]
-                    qty_str = row_cells[6]
-
-                else:
-
-                    # Standard shifted row
-                    # ['8.13', 'E260149', '31-01-2029', '94']
-
-                    mrp_str = row_cells[0]
-                    batch_no = row_cells[1]
-                    expiry_str = row_cells[2]
-                    qty_str = row_cells[3]
-
-                company = (
-                    row_cells[-1]
-                    or current_company
-                )
-            # =====================================================
-            # NEW PRODUCT ROW
-            # =====================================================
-
-            else:
-
-                col_0 = row_cells[0].strip()
-
-                code_name_match = re.match(
-                    r'^(\d+)\s+(.*)',
-                    col_0
-                )
-
-                if code_name_match:
-
-                    p_code = (
-                        code_name_match
-                        .group(1)
-                    )
-
-                    p_name = (
-                        code_name_match
-                        .group(2)
-                        .strip()
-                        .upper()
-                    )
-
-                else:
-
-                    p_name = col_0.upper()
-
-                    p_code = ""
-
-                mrp_str = row_cells[1]
-
-                batch_no = row_cells[2]
-
-                expiry_str = row_cells[3]
-
-                qty_str = row_cells[4]
-
-                company = (
-                    row_cells[-1]
-                    if row_cells else ""
-                )
-
-                current_product_code = p_code
-
-                current_product_name = p_name
-
-                current_company = (
-                    company
-                    or current_company
-                )
-
-            # =====================================================
-            # CLEAN COMPANY
-            # =====================================================
-
-            company = (
-                company.strip()
-                if company else ""
-            )
-
-            if company:
-
-                m = re.match(
-                    r'^\d+\s+(.*)',
-                    company
-                )
-
+            if JUNK_RE.search(row_text):
+                skipped["junk"] += 1
+                m = TYPE_RE.search(row_text)
                 if m:
-
-                    company = (
-                        m.group(1)
-                        .strip()
-                    )
-
-                company = re.sub(
-                    r'\d+$',
-                    '',
-                    company
-                ).strip()
-
-            # =====================================================
-            # PARSE MRP
-            # =====================================================
-
-            try:
-
-                mrp = float(
-                    re.sub(
-                        r'[^\d\.]+',
-                        '',
-                        mrp_str
-                    )
-                ) if mrp_str else 0.0
-
-            except ValueError:
-
-                mrp = 0.0
-
-            # =====================================================
-            # PARSE QTY
-            # =====================================================
-
-            try:
-                # Clamp negative closing stock from legacy exports to 0 for PositiveIntegerField.
-                qty = max(0, int(float(str(qty_str).replace(',', '').strip())))
-            except (ValueError, TypeError):
-                qty = 0
-
-            # =====================================================
-            # PARSE EXPIRY
-            # =====================================================
-
-            expiry = parse_expiry_date(
-                expiry_str
-            )
-
-            # =====================================================
-            # VALIDATE
-            # =====================================================
-
-            if not p_name:
-
-                skipped_no_batch += 1
-
+                    section_type = m.group(1).strip()
                 continue
 
-            if not batch_no:
+            cells = r + [""] * max(0, 7 - len(r))
 
-                skipped_no_batch += 1
-
-                continue
-
-            # =====================================================
-            # CONVERSION + TYPE
-            # =====================================================
-
-            conv_factor, derived_type = (
-                extract_conversion_and_type(
-                    p_name,
-                    p_name
-                )
+            # Expiry se pehle MRP aur batch hote hain, isliye column 2 se dhundo
+            exp = next(
+                (i for i in range(2, len(cells))
+                 if cells[i] and parse_expiry_date(cells[i]) is not None),
+                None,
             )
 
-            # =====================================================
-            # FINAL APPEND
-            # =====================================================
+            if exp is None:
+                # Product heading: "101 | NAME" ya "101 NAME"
+                joined = re.match(r"^(\d+)\s+(.+)", cells[0])
+                if cells[0].isdigit() and cells[1]:
+                    code, name, company = cells[0], cells[1].upper(), ""
+                elif joined and not any(cells[1:]):
+                    code, name, company = joined[1], joined[2].upper(), ""
+                else:
+                    skipped["no_batch"] += 1
+                    _dbg("SKIPPED row=%d (expiry nahi mili) %s", idx, r)
+                continue
+
+            first = cells[0]
+
+            # Har format me: MRP, BATCH, EXPIRY, QTY lagataar hote hain
+            mrp_str, batch_no, expiry_str = cells[exp - 2:exp + 1]
+            qty_str = cells[exp + 1] if exp + 1 < len(cells) else ""
+            # Padding se pehle wali row (r) ka aakhri cell
+            row_company = _company(r[-1]) if len(r) - 1 > exp + 1 else ""
+
+            if exp == 5 and len(cells) >= 9 and first.replace(".", "", 1).isdigit():
+                # Alag-alag column wala format
+                code, name = first, cells[1].upper()
+                company = row_company or company
+            elif exp == 3 and first:
+                # Nayi product row: "101 NAME", MRP, BATCH, EXP, QTY
+                m = re.match(r"^(\d+)\s+(.*)", first)
+                code, name = (m[1], m[2].upper()) if m else ("", first.upper())
+                company = row_company
+            elif exp in (2, 4) or not first:
+                # Usi product ka agla batch
+                company = row_company or company
+            else:
+                skipped["unknown"] += 1
+                _dbg("UNKNOWN LAYOUT row=%d %s", idx, r)
+                continue
+
+            if not name or not batch_no:
+                skipped["no_batch"] += 1
+                _dbg("SKIPPED row=%d (name/batch khali) %s", idx, r)
+                continue
+
+            # Strength ke digits se conversion factor mat nikalo
+            _, derived_type = extract_conversion_and_type("", name)
 
             batches.append({
-
-                'product_code': p_code,
-
-                'product_name': p_name,
-
-                'product_type': (
-                    current_type
-                    if current_type != "TABLET"
-                    else derived_type
-                ),
-
-                'conversion_factor': conv_factor,
-
-                'mrp': mrp,
-
-                'batch_number': (
-                    batch_no
-                    .upper()
-                    .strip()
-                ),
-
-                'expiry_date': expiry,
-
-                'quantity': qty,
-
-                'company_name': (
-                    company.strip().upper()
-                    if company else
-                    current_company.strip().upper()
-                ),
+                "product_code": code,
+                "product_name": name,
+                "product_type": section_type or derived_type,
+                "conversion_factor": 1,
+                "mrp": max(0.0, _number(mrp_str)),
+                "batch_number": batch_no.upper(),
+                "expiry_date": parse_expiry_date(expiry_str),
+                "quantity": max(0, int(_number(qty_str))),
+                "company_name": company,
             })
 
         except Exception as e:
-
-            _dbg(
-                "parse_stock_batches ERROR row=%d err=%s row=%s",
-                idx,
-                e,
-                r
-            )
-
-    elapsed = time.time() - start_time
+            skipped["error"] += 1
+            _dbg("parse_stock_batches ERROR row=%d err=%s row=%s", idx, e, raw)
 
     _dbg(
-        "parse_stock_batches: accepted=%d, skipped_no_batch=%d, skipped_too_short=%d, skipped_junk=%d, time=%.2fs",
-        len(batches),
-        skipped_no_batch,
-        skipped_too_short,
-        skipped_junk,
-        elapsed
+        "parse_stock_batches DONE: accepted=%d skipped=%s time=%.2fs",
+        len(batches), skipped, time.time() - start_time,
     )
 
     if batches:
-
-        _dbg(
-            "parse_stock_batches sample batch[0]: %s",
-            batches[0]
-        )
-
-    if len(batches) == 0:
-
-        _dbg(
-            "WARNING: parse_stock_batches produced 0 batches!"
-        )
-
-        _dbg(
-            "First 3 input rows: %s",
-            rows[:3]
-        )
+        _dbg("Sample parsed batch: %s", batches[0])
+    else:
+        _dbg("WARNING: No stock batches parsed!")
+        _dbg("First 3 rows: %s", rows[:3])
 
     return batches
+
+""" old code for reference, not used anymore due to GIL issues with threading"""
+# def parse_stock_batches(rows):
+#     start_time = time.time()
+
+#     _dbg("parse_stock_batches: starting with %d rows", len(rows))
+
+#     if not rows:
+#         _dbg("WARNING: parse_stock_batches received 0 rows!")
+#         return []
+
+#     batches = []
+
+#     current_product_code = ""
+#     current_product_name = ""
+#     current_company = ""
+#     current_type = "TABLET"
+
+#     skipped_no_batch = 0
+#     skipped_too_short = 0
+#     skipped_junk = 0
+
+#     for idx, r in enumerate(rows):
+#         try:
+#             # NORMALIZE ROW
+#             r = [
+#                 str(x).strip() if x is not None else ""
+#                 for x in r
+#             ]
+
+#             if idx < 5:
+#                 _dbg("NORMALIZED STOCK ROW %d = %s", idx, r)
+
+#             if len(r) < 2:
+#                 skipped_too_short += 1
+#                 continue
+
+#             row_text = " ".join(r).upper()
+
+#             # SKIP JUNK ROWS
+#             junk_words = [
+#                 "PRODUCT NAME",
+#                 "P.CODE",
+#                 "TULJAI MEDICALS",
+#                 "PRODUCTS TYPEWISE",
+#                 "CLOSE",
+#                 "PAGE",
+#                 "PROD.TYPE",
+#                 "-----",
+#             ]
+
+#             if any(x in row_text for x in junk_words):
+#                 skipped_junk += 1
+
+#                 type_match = re.search(
+#                     r'PROD\.TYPE\s*:\s*\[?\]?([^\[\]\:]+)',
+#                     row_text,
+#                     re.IGNORECASE
+#                 )
+
+#                 if type_match:
+#                     current_type = type_match.group(1).strip().upper()
+
+#                 continue
+
+#             # PAD ROW
+#             row_cells = r + [""] * max(0, 7 - len(r))
+
+#             # FIND EXPIRY COLUMN
+#             expiry_idx = -1
+
+#             for col_idx, value in enumerate(row_cells):
+#                 if parse_expiry_date(value) is not None:
+#                     expiry_idx = col_idx
+#                     break
+
+#             if expiry_idx == -1:
+#                 first_col = row_cells[0].strip()
+
+#                 if first_col.isdigit():
+#                     current_product_code = first_col
+#                     current_product_name = row_cells[1].strip().upper()
+
+#                 skipped_no_batch += 1
+#                 continue
+
+#             # DETECT ROW FORMAT
+#             if (
+#                 expiry_idx == 5
+#                 and len(row_cells) >= 9
+#                 and row_cells[0].strip().replace(".", "", 1).isdigit()
+#             ):
+#                 is_shifted = None
+
+#             elif row_cells[0].strip() == "" and current_product_name:
+#                 is_shifted = True
+
+#             elif expiry_idx in [2, 4]:
+#                 is_shifted = True
+
+#             elif expiry_idx == 3:
+#                 is_shifted = False
+
+#             else:
+#                 first_col = row_cells[0].strip()
+#                 is_shifted = (
+#                     first_col.replace(".", "", 1).isdigit()
+#                     and expiry_idx == 2
+#                 )
+
+#             # SEPARATE-COLUMN FORMAT
+#             if is_shifted is None:
+#                 p_code = row_cells[0].strip()
+#                 p_name = row_cells[1].strip().upper()
+
+#                 mrp_str = row_cells[3]
+#                 batch_no = row_cells[4]
+#                 expiry_str = row_cells[5]
+#                 qty_str = row_cells[6]
+
+#                 company = row_cells[-1]
+
+#                 current_product_code = p_code
+#                 current_product_name = p_name
+#                 current_company = company or current_company
+
+#             # SHIFTED / CONTINUATION ROW
+#             elif is_shifted:
+#                 p_code = current_product_code
+#                 p_name = current_product_name
+
+#                 if expiry_idx == 5 and row_cells[0].strip() == "":
+#                     mrp_str = row_cells[3]
+#                     batch_no = row_cells[4]
+#                     expiry_str = row_cells[5]
+#                     qty_str = row_cells[6]
+#                 else:
+#                     mrp_str = row_cells[0]
+#                     batch_no = row_cells[1]
+#                     expiry_str = row_cells[2]
+#                     qty_str = row_cells[3]
+
+#                 company = row_cells[-1] or current_company
+
+#             # NEW PRODUCT ROW
+#             else:
+#                 col_0 = row_cells[0].strip()
+#                 code_name_match = re.match(r'^(\d+)\s+(.*)', col_0)
+
+#                 if code_name_match:
+#                     p_code = code_name_match.group(1)
+#                     p_name = code_name_match.group(2).strip().upper()
+#                 else:
+#                     p_name = col_0.upper()
+#                     p_code = ""
+
+#                 mrp_str = row_cells[1]
+#                 batch_no = row_cells[2]
+#                 expiry_str = row_cells[3]
+#                 qty_str = row_cells[4]
+
+#                 company = row_cells[-1]
+
+#                 current_product_code = p_code
+#                 current_product_name = p_name
+#                 current_company = company or current_company
+
+#             # CLEAN COMPANY
+#             company = company.strip() if company else ""
+
+#             if company:
+#                 m = re.match(r'^\d+\s+(.*)', company)
+#                 if m:
+#                     company = m.group(1).strip()
+#                 company = re.sub(r'\d+$', '', company).strip()
+
+#             # PARSE MRP
+#             try:
+#                 mrp = (
+#                     float(re.sub(r'[^\d.]', '', str(mrp_str)))
+#                     if mrp_str else 0.0
+#                 )
+#             except (ValueError, TypeError):
+#                 mrp = 0.0
+
+#             # PARSE QUANTITY
+#             try:
+#                 qty = max(
+#                     0,
+#                     int(float(str(qty_str).replace(",", "").strip()))
+#                 )
+#             except (ValueError, TypeError):
+#                 qty = 0
+
+#             # PARSE EXPIRY
+#             expiry = parse_expiry_date(expiry_str)
+
+#             # VALIDATION
+#             if not p_name or not batch_no:
+#                 skipped_no_batch += 1
+#                 continue
+
+#             # Stock report does not reliably provide product packing.
+#             # Do not infer conversion factor from strength digits in product name.
+#             _, derived_type = extract_conversion_and_type("", p_name)
+#             conv_factor = 1
+
+#             batches.append({
+#                 "product_code": p_code,
+#                 "product_name": p_name,
+#                 "product_type": (
+#                     current_type
+#                     if current_type != "TABLET"
+#                     else derived_type
+#                 ),
+#                 "conversion_factor": conv_factor,
+#                 "mrp": mrp,
+#                 "batch_number": batch_no.upper().strip(),
+#                 "expiry_date": expiry,
+#                 "quantity": qty,
+#                 "company_name": (
+#                     company.upper()
+#                     if company
+#                     else current_company.upper()
+#                 ),
+#             })
+
+#         except Exception as e:
+#             _dbg(
+#                 "parse_stock_batches ERROR row=%d err=%s row=%s",
+#                 idx,
+#                 e,
+#                 r
+#             )
+
+#     elapsed = time.time() - start_time
+
+#     _dbg(
+#         "parse_stock_batches DONE: accepted=%d, "
+#         "skipped_no_batch=%d, skipped_too_short=%d, "
+#         "skipped_junk=%d, time=%.2fs",
+#         len(batches),
+#         skipped_no_batch,
+#         skipped_too_short,
+#         skipped_junk,
+#         elapsed
+#     )
+
+#     if batches:
+#         _dbg("Sample parsed batch: %s", batches[0])
+#     else:
+#         _dbg("WARNING: No stock batches parsed!")
+#         _dbg("First 3 rows: %s", rows[:3])
+
+#     return batches

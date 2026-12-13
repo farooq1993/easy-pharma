@@ -520,13 +520,17 @@ class POSView(LoginRequiredMixin,View):
                             (
                                 candidate
                                 for candidate in fallback_batches_by_product.get(product.id, [])
-                                if remaining_by_batch_id[candidate.id] > 0
+                                if remaining_by_batch_id[candidate.id] > 0 and not candidate.is_expired
                             ),
                             None,
                         )
 
                     if not batch:
                         raise Exception(f"No stock available for {product.product_name}")
+                    if batch.is_expired:
+                        raise ValueError(
+                            f"Batch {batch.batch_number} for {product.product_name} is expired and cannot be sold"
+                        )
 
                     tax_rate = product.product_tax.tax_rate if product.product_tax else 0
                     quantity = item['quantity']
