@@ -25,7 +25,7 @@ from easypharma.models.Items import Products, DrugCompany, ProductType, ProductC
 from easypharma.models.purchase_invoice import Supplier
 from easypharma.models.stock import StockBatch
 from dataMigration.models import MigrationLog
-from dataMigration.parsers import (
+from dataMigration.parsers_old import (
     parse_csv_to_rows,
     parse_text_lines_to_rows,
     parse_companies,
@@ -622,148 +622,548 @@ def _bulk_import_products(items, tenant, log_entry, total_items):
     return created_ids, {'DrugCompany': dep_company_ids, 'ProductType': dep_type_ids, 'ProductContent': dep_content_ids}
 
 
+
+
 def _bulk_import_stock(items, tenant, log_entry, total_items):
     start_all = time.time()
     dbg("--- _bulk_import_stock: %d items ---", len(items))
+
     dep_company_ids = []
     dep_type_ids = []
     dep_product_ids = []
     created_ids = []
 
-    # A. Companies
+    # A. Resolve companies
     dbg("Step A: resolving companies")
-    all_comp_names = {item.get('company_name', '').strip().upper() for item in items if item.get('company_name', '').strip()}
-    company_map = _resolve_companies(tenant, all_comp_names)
-    company_map, dep_company_ids = _ensure_companies(tenant, all_comp_names, company_map)
 
-    # B. Types
+    all_comp_names = {
+        item.get('company_name', '').strip().upper()
+        for item in items
+        if item.get('company_name', '').strip()
+    }
+
+    company_map = _resolve_companies(tenant, all_comp_names)
+    company_map, dep_company_ids = _ensure_companies(
+        tenant, all_comp_names, company_map
+    )
+
+    # B. Resolve product types
     dbg("Step B: resolving product types")
-    all_type_names = {item.get('product_type', 'OTHER').strip().upper() for item in items}
+
+    all_type_names = {
+        (item.get('product_type') or 'OTHER').strip().upper()
+        for item in items
+    }
+
     type_map = _resolve_types(tenant, all_type_names)
-    type_map, dep_type_ids = _ensure_types(tenant, all_type_names, type_map)
+    type_map, dep_type_ids = _ensure_types(
+        tenant, all_type_names, type_map
+    )
 
     log_entry.progress_percent = 25
     log_entry.save(update_fields=['progress_percent'])
 
-    # C. Products — only query the names actually in this batch
-    dbg("Step C: resolving products for this batch")
+    # C. Resolve products
+    dbg("Step C: resolving products")
+
     step_start = time.time()
-    all_prod_names = {item['product_name'].strip().upper() for item in items if item.get('product_name', '').strip()}
-    dbg("Unique product names in stock batch: %d", len(all_prod_names))
+
+    all_prod_names = {
+        item['product_name'].strip().upper()
+        for item in items
+        if item.get('product_name', '').strip()
+    }
+
+    dbg("Unique product names: %d", len(all_prod_names))
+
+    # Case-insensitive match, warna "Dolo" aur "DOLO" do product ban jayenge
+    from django.db.models.functions import Upper
+
+    def products_by_name(names):
+        return Products.objects.annotate(
+            name_upper=Upper('product_name')
+        ).filter(tenant=tenant, name_upper__in=list(names))
+
     product_map = {
         p.product_name.upper(): p
-        for p in Products.objects.filter(tenant=tenant, product_name__in=list(all_prod_names))
+        for p in products_by_name(all_prod_names)
     }
-    dbg("Matched %d / %d products in DB (%.2fs)", len(product_map), len(all_prod_names), time.time() - step_start)
 
+    dbg(
+        "Matched %d / %d products (%.2fs)",
+        len(product_map),
+        len(all_prod_names),
+        time.time() - step_start
+    )
+
+    # Create missing products
     missing_prods = all_prod_names - set(product_map.keys())
+
     if missing_prods:
         dbg("Auto-creating %d missing products", len(missing_prods))
+
         first = {}
+
         for item in items:
-            n = item['product_name'].strip().upper()
-            if n in missing_prods and n not in first:
-                first[n] = item
-        new_prod_objs = [
-            Products(
-                tenant=tenant,
-                product_name=n,
-                product_packing=f"{v.get('conversion_factor', 1)} TAB",
-                compny_name=company_map.get(v.get('company_name', '').strip().upper()),
-                product_type=type_map.get(v.get('product_type', 'OTHER').strip().upper()),
-                product_hsn_code='3004',
-                conversion_factor=max(1, int(v.get('conversion_factor') or 1)),
+            pname = item['product_name'].strip().upper()
+
+            if pname in missing_prods and pname not in first:
+                first[pname] = item
+
+        new_prod_objs = []
+
+        for pname, item in first.items():
+            company_name = (
+                item.get('company_name') or ''
+            ).strip().upper()
+
+            type_name = (
+                item.get('product_type') or 'OTHER'
+            ).strip().upper()
+
+            new_prod_objs.append(
+                Products(
+                    tenant=tenant,
+                    product_name=pname,
+
+                    # Do not invent packing from stock report
+                    product_packing='',
+
+                    compny_name=company_map.get(company_name),
+                    product_type=type_map.get(type_name),
+
+                    product_hsn_code='3004',
+
+                    # Do not derive conversion factor from strength
+                    conversion_factor=1,
+                )
             )
-            for n, v in first.items()
-        ]
+
         for chunk in _chunked(new_prod_objs, DB_CHUNK):
-            Products.objects.bulk_create(chunk, ignore_conflicts=True)
-        for p in Products.objects.filter(tenant=tenant, product_name__in=list(missing_prods)):
+            Products.objects.bulk_create(
+                chunk,
+                ignore_conflicts=True
+            )
+
+        # Fetch created/existing products
+        for p in products_by_name(missing_prods):
             product_map[p.product_name.upper()] = p
             dep_product_ids.append(p.id)
-        dbg("Auto-created %d products in %.2fs", len(missing_prods), time.time() - step_start)
+
+        dbg(
+            "Missing products resolved: %d (%.2fs)",
+            len(missing_prods),
+            time.time() - step_start
+        )
+
     else:
-        dbg("All products already exist in DB — no auto-create needed")
+        dbg("All products already exist")
 
     log_entry.progress_percent = 40
     log_entry.save(update_fields=['progress_percent'])
 
-    # D. Existing batches
+    # D. Load existing batch keys
+    dbg("Step D: checking existing batches")
+
     step_start = time.time()
-    existing_batches = {
-        (pid, bn.upper())
-        for pid, bn in StockBatch.objects.filter(tenant=tenant).values_list('product_id', 'batch_number')
+
+    # key -> (id, mrp, sale_price)
+    existing_rows = {
+        (pid, bn.strip().upper()): (bid, old_mrp, old_sale)
+        for bid, pid, bn, old_mrp, old_sale in StockBatch.objects.filter(
+            tenant=tenant
+        ).values_list(
+            'id', 'product_id', 'batch_number', 'mrp', 'sale_price'
+        )
     }
-    dbg("Existing batch keys in DB: %d (%.2fs)", len(existing_batches), time.time() - step_start)
+
+    existing_batches = set(existing_rows)
+    mrp_updates = []
+
+    dbg(
+        "Existing batch keys: %d (%.2fs)",
+        len(existing_batches),
+        time.time() - step_start
+    )
+
+    # File me same product + batch kai rows me ho to quantity jodo
+    merged = {}
+
+    for item in items:
+        k = (
+            (item.get('product_name') or '').strip().upper(),
+            (item.get('batch_number') or '').strip().upper(),
+        )
+
+        if k in merged:
+            if float(merged[k].get('mrp') or 0) != float(item.get('mrp') or 0):
+                dbg("MRP CONFLICT %s: rakha=%s file me ye bhi=%s",
+                    k, merged[k].get('mrp'), item.get('mrp'))
+
+                if not float(merged[k].get('mrp') or 0):
+                    merged[k]['mrp'] = item.get('mrp')
+
+            merged[k]['quantity'] = (
+                int(float(merged[k].get('quantity') or 0))
+                + int(float(item.get('quantity') or 0))
+            )
+        else:
+            merged[k] = dict(item)
+
+    dbg("Merged %d rows into %d unique batches", len(items), len(merged))
+    items = list(merged.values())
+    total_items = len(items)
+
     today_str = timezone.now().date().strftime('%Y-%m-%d')
 
-    # E. Bulk create stock batches
-    dbg("Step E: bulk creating stock batches in chunks of %d", DB_CHUNK)
-    for chunk_idx, chunk in enumerate(_chunked(items, DB_CHUNK)):
+    # E. Create stock batches
+    dbg(
+        "Step E: bulk creating stock batches in chunks of %d",
+        DB_CHUNK
+    )
+
+    for chunk_idx, chunk in enumerate(
+        _chunked(items, DB_CHUNK)
+    ):
         chunk_start = time.time()
+
         new_objs = []
+
         skipped_no_product = 0
         skipped_no_batch = 0
         skipped_duplicate = 0
 
         for item in chunk:
+
             pname = item['product_name'].strip().upper()
             prod_obj = product_map.get(pname)
+
             if not prod_obj:
                 skipped_no_product += 1
                 continue
-            batch_num = item.get('batch_number', '').strip().upper()
+
+            batch_num = (
+                item.get('batch_number') or ''
+            ).strip().upper()
+
             if not batch_num:
                 skipped_no_batch += 1
                 continue
+
             key = (prod_obj.id, batch_num)
+
             if key in existing_batches:
                 skipped_duplicate += 1
+
+                # Purane batch ki MRP ko file wali MRP se update karo
+                if key in existing_rows:
+                    batch_id, old_mrp, old_sale = existing_rows[key]
+
+                    try:
+                        file_mrp = float(item.get('mrp') or 0.0)
+                    except (ValueError, TypeError):
+                        file_mrp = 0.0
+
+                    old_value = float(old_mrp or 0)
+
+                    if file_mrp > 0 and abs(old_value - file_mrp) > 0.001:
+                        # Sale price alag set kiya gaya ho to use mat badlo
+                        same_as_mrp = abs(float(old_sale or 0) - old_value) <= 0.001
+
+                        mrp_updates.append(StockBatch(
+                            id=batch_id,
+                            mrp=file_mrp,
+                            sale_price=file_mrp if same_as_mrp else old_sale,
+                        ))
+
                 continue
 
+            # MRP
             try:
-                mrp = max(0.0, float(item.get('mrp') or 0.0))
+                mrp = max(
+                    0.0,
+                    float(item.get('mrp') or 0.0)
+                )
             except (ValueError, TypeError):
                 mrp = 0.0
+
+            # Purchase price (existing business logic)
             purchase_price = round(mrp * 0.8, 2)
+
+            # Quantity
             try:
-                # StockBatch quantity fields are PositiveIntegerField (>= 0).
-                qty = max(0, int(float(item.get('quantity') or 0)))
+                qty = max(
+                    0,
+                    int(float(item.get('quantity') or 0))
+                )
             except (ValueError, TypeError):
                 qty = 0
+
+            # Expiry date
             exp_date = item.get('expiry_date') or today_str
 
-            cf = max(1, int(getattr(prod_obj, 'conversion_factor', 1) or 1))
-            unit_sale_price = round(mrp / cf, 2) if cf > 1 else mrp
+            # IMPORTANT:
+            # Do not divide MRP by product conversion_factor.
+            sale_price = mrp
 
-            new_objs.append(StockBatch(
-                tenant=tenant,
-                product=prod_obj,
-                batch_number=batch_num,
-                expiry_date=exp_date,
-                purchase_price=purchase_price,
-                mrp=mrp,
-                sale_price=unit_sale_price,
-                initial_quantity=qty,
-                current_quantity=qty,
-            ))
+            new_objs.append(
+                StockBatch(
+                    tenant=tenant,
+                    product=prod_obj,
+                    batch_number=batch_num,
+                    expiry_date=exp_date,
+                    purchase_price=purchase_price,
+                    mrp=mrp,
+                    sale_price=sale_price,
+                    initial_quantity=qty,
+                    current_quantity=qty,
+                )
+            )
+
+            # Prevent duplicate batch within current import
             existing_batches.add(key)
 
-        dbg("Chunk %d: %d items → %d new | skipped: no_product=%d, no_batch=%d, duplicate=%d",
-            chunk_idx, len(chunk), len(new_objs),
-            skipped_no_product, skipped_no_batch, skipped_duplicate)
+        dbg(
+            "Chunk %d: %d items -> %d new | "
+            "skipped: no_product=%d, no_batch=%d, duplicate=%d",
+            chunk_idx,
+            len(chunk),
+            len(new_objs),
+            skipped_no_product,
+            skipped_no_batch,
+            skipped_duplicate
+        )
 
+        # Bulk insert
         if new_objs:
-            StockBatch.objects.bulk_create(new_objs, ignore_conflicts=True)
-            batch_nums = [o.batch_number for o in new_objs]
-            ids = list(StockBatch.objects.filter(
-                tenant=tenant, batch_number__in=batch_nums
-            ).values_list('id', flat=True))
-            created_ids.extend(ids)
-            dbg("Chunk %d: bulk_create %d, fetched %d ids", chunk_idx, len(new_objs), len(ids))
 
-        _save_progress(log_entry, (chunk_idx + 1) * DB_CHUNK, total_items, base=40, ceiling=95, chunk_idx=chunk_idx)
-        dbg("Chunk %d done in %.3fs", chunk_idx, time.time() - chunk_start)
+            StockBatch.objects.bulk_create(
+                new_objs,
+                batch_size=DB_CHUNK,
+                ignore_conflicts=True
+            )
 
-    dbg("_bulk_import_stock DONE: %.2fs, created %d batches", time.time() - start_all, len(created_ids))
-    return created_ids, {'DrugCompany': dep_company_ids, 'ProductType': dep_type_ids, 'Products': dep_product_ids}
+            # Fetch IDs safely:
+            # No giant Q() OR expression.
+            # Query product-wise with at most 500 batch numbers.
+
+            product_batch_map = {}
+
+            for obj in new_objs:
+                product_batch_map.setdefault(
+                    obj.product_id, []
+                ).append(obj.batch_number)
+
+            fetched_ids = []
+
+            for product_id, batch_numbers in product_batch_map.items():
+
+                for batch_chunk in _chunked(batch_numbers, 500):
+
+                    ids = list(
+                        StockBatch.objects.filter(
+                            tenant=tenant,
+                            product_id=product_id,
+                            batch_number__in=batch_chunk
+                        ).values_list(
+                            'id',
+                            flat=True
+                        )
+                    )
+
+                    fetched_ids.extend(ids)
+
+            created_ids.extend(fetched_ids)
+
+            dbg(
+                "Chunk %d: bulk inserted %d, fetched %d IDs",
+                chunk_idx,
+                len(new_objs),
+                len(fetched_ids)
+            )
+
+        # Progress update
+        _save_progress(
+            log_entry,
+            (chunk_idx + 1) * DB_CHUNK,
+            total_items,
+            base=40,
+            ceiling=95,
+            chunk_idx=chunk_idx
+        )
+
+        dbg(
+            "Chunk %d completed in %.3fs",
+            chunk_idx,
+            time.time() - chunk_start
+        )
+
+    if mrp_updates:
+        StockBatch.objects.bulk_update(
+            mrp_updates,
+            ['mrp', 'sale_price'],
+            batch_size=DB_CHUNK
+        )
+
+    dbg("Existing batches ki MRP updated: %d", len(mrp_updates))
+
+    dbg(
+        "_bulk_import_stock DONE: %.2fs, created %d batches",
+        time.time() - start_all,
+        len(created_ids)
+    )
+
+    return created_ids, {
+        'DrugCompany': dep_company_ids,
+        'ProductType': dep_type_ids,
+        'Products': dep_product_ids
+    }
+
+
+""" Old code of stock batch import, kept for reference. """
+# def _bulk_import_stock(items, tenant, log_entry, total_items):
+#     start_all = time.time()
+#     dbg("--- _bulk_import_stock: %d items ---", len(items))
+#     dep_company_ids = []
+#     dep_type_ids = []
+#     dep_product_ids = []
+#     created_ids = []
+
+#     # A. Companies
+#     dbg("Step A: resolving companies")
+#     all_comp_names = {item.get('company_name', '').strip().upper() for item in items if item.get('company_name', '').strip()}
+#     company_map = _resolve_companies(tenant, all_comp_names)
+#     company_map, dep_company_ids = _ensure_companies(tenant, all_comp_names, company_map)
+
+#     # B. Types
+#     dbg("Step B: resolving product types")
+#     all_type_names = {item.get('product_type', 'OTHER').strip().upper() for item in items}
+#     type_map = _resolve_types(tenant, all_type_names)
+#     type_map, dep_type_ids = _ensure_types(tenant, all_type_names, type_map)
+
+#     log_entry.progress_percent = 25
+#     log_entry.save(update_fields=['progress_percent'])
+
+#     # C. Products — only query the names actually in this batch
+#     dbg("Step C: resolving products for this batch")
+#     step_start = time.time()
+#     all_prod_names = {item['product_name'].strip().upper() for item in items if item.get('product_name', '').strip()}
+#     dbg("Unique product names in stock batch: %d", len(all_prod_names))
+#     product_map = {
+#         p.product_name.upper(): p
+#         for p in Products.objects.filter(tenant=tenant, product_name__in=list(all_prod_names))
+#     }
+#     dbg("Matched %d / %d products in DB (%.2fs)", len(product_map), len(all_prod_names), time.time() - step_start)
+
+#     missing_prods = all_prod_names - set(product_map.keys())
+#     if missing_prods:
+#         dbg("Auto-creating %d missing products", len(missing_prods))
+#         first = {}
+#         for item in items:
+#             n = item['product_name'].strip().upper()
+#             if n in missing_prods and n not in first:
+#                 first[n] = item
+#         new_prod_objs = [
+#             Products(
+#                 tenant=tenant,
+#                 product_name=n,
+#                 product_packing=f"{v.get('conversion_factor', 1)} TAB",
+#                 compny_name=company_map.get(v.get('company_name', '').strip().upper()),
+#                 product_type=type_map.get(v.get('product_type', 'OTHER').strip().upper()),
+#                 product_hsn_code='3004',
+#                 conversion_factor=max(1, int(v.get('conversion_factor') or 1)),
+#             )
+#             for n, v in first.items()
+#         ]
+#         for chunk in _chunked(new_prod_objs, DB_CHUNK):
+#             Products.objects.bulk_create(chunk, ignore_conflicts=True)
+#         for p in Products.objects.filter(tenant=tenant, product_name__in=list(missing_prods)):
+#             product_map[p.product_name.upper()] = p
+#             dep_product_ids.append(p.id)
+#         dbg("Auto-created %d products in %.2fs", len(missing_prods), time.time() - step_start)
+#     else:
+#         dbg("All products already exist in DB — no auto-create needed")
+
+#     log_entry.progress_percent = 40
+#     log_entry.save(update_fields=['progress_percent'])
+
+#     # D. Existing batches
+#     step_start = time.time()
+#     existing_batches = {
+#         (pid, bn.upper())
+#         for pid, bn in StockBatch.objects.filter(tenant=tenant).values_list('product_id', 'batch_number')
+#     }
+#     dbg("Existing batch keys in DB: %d (%.2fs)", len(existing_batches), time.time() - step_start)
+#     today_str = timezone.now().date().strftime('%Y-%m-%d')
+
+#     # E. Bulk create stock batches
+#     dbg("Step E: bulk creating stock batches in chunks of %d", DB_CHUNK)
+#     for chunk_idx, chunk in enumerate(_chunked(items, DB_CHUNK)):
+#         chunk_start = time.time()
+#         new_objs = []
+#         skipped_no_product = 0
+#         skipped_no_batch = 0
+#         skipped_duplicate = 0
+
+#         for item in chunk:
+#             pname = item['product_name'].strip().upper()
+#             prod_obj = product_map.get(pname)
+#             if not prod_obj:
+#                 skipped_no_product += 1
+#                 continue
+#             batch_num = item.get('batch_number', '').strip().upper()
+#             if not batch_num:
+#                 skipped_no_batch += 1
+#                 continue
+#             key = (prod_obj.id, batch_num)
+#             if key in existing_batches:
+#                 skipped_duplicate += 1
+#                 continue
+
+#             try:
+#                 mrp = max(0.0, float(item.get('mrp') or 0.0))
+#             except (ValueError, TypeError):
+#                 mrp = 0.0
+#             purchase_price = round(mrp * 0.8, 2)
+#             try:
+#                 # StockBatch quantity fields are PositiveIntegerField (>= 0).
+#                 qty = max(0, int(float(item.get('quantity') or 0)))
+#             except (ValueError, TypeError):
+#                 qty = 0
+#             exp_date = item.get('expiry_date') or today_str
+
+#             cf = max(1, int(getattr(prod_obj, 'conversion_factor', 1) or 1))
+#             unit_sale_price = round(mrp / cf, 2) if cf > 1 else mrp
+            
+
+#             new_objs.append(StockBatch(
+#                 tenant=tenant,
+#                 product=prod_obj,
+#                 batch_number=batch_num,
+#                 expiry_date=exp_date,
+#                 purchase_price=purchase_price,
+#                 mrp=mrp,
+#                 sale_price=sale_price,
+#                 initial_quantity=qty,
+#                 current_quantity=qty,
+#             ))
+#             existing_batches.add(key)
+
+#         dbg("Chunk %d: %d items → %d new | skipped: no_product=%d, no_batch=%d, duplicate=%d",
+#             chunk_idx, len(chunk), len(new_objs),
+#             skipped_no_product, skipped_no_batch, skipped_duplicate)
+
+#         if new_objs:
+#             StockBatch.objects.bulk_create(new_objs, ignore_conflicts=True)
+#             batch_nums = [o.batch_number for o in new_objs]
+#             ids = list(StockBatch.objects.filter(
+#                 tenant=tenant, batch_number__in=batch_nums
+#             ).values_list('id', flat=True))
+#             created_ids.extend(ids)
+#             dbg("Chunk %d: bulk_create %d, fetched %d ids", chunk_idx, len(new_objs), len(ids))
+
+#         _save_progress(log_entry, (chunk_idx + 1) * DB_CHUNK, total_items, base=40, ceiling=95, chunk_idx=chunk_idx)
+#         dbg("Chunk %d done in %.3fs", chunk_idx, time.time() - chunk_start)
+
+#     dbg("_bulk_import_stock DONE: %.2fs, created %d batches", time.time() - start_all, len(created_ids))
+#     return created_ids, {'DrugCompany': dep_company_ids, 'ProductType': dep_type_ids, 'Products': dep_product_ids}
