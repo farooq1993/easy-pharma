@@ -26,7 +26,7 @@ from easypharma.models.Items import Products, DrugCompany, ProductType, ProductC
 from easypharma.models.purchase_invoice import Supplier
 from easypharma.models.stock import StockBatch
 from dataMigration.models import MigrationLog
-from dataMigration.parsers import (
+from dataMigration.parsers_old import (
     parse_csv_to_rows,
     parse_text_lines_to_rows,
     parse_companies,
@@ -644,10 +644,14 @@ def pack_size_from_name(name):
 
 
 # Report ka Current Stock: True = tablet (units) me, False = strip me
-STOCK_QTY_IN_UNITS = True
+STOCK_QTY_IN_UNITS = False
 
-# Sale screen khud MRP / conversion_factor karti hai, isliye DB me strip MRP rakho
-DIVIDE_MRP_IN_IMPORT = False
+# DB me MRP aur stock dono unit (tablet) wise save karo
+DIVIDE_MRP_IN_IMPORT = True
+
+# Sale screen MRP / conversion_factor karti hai. DB me MRP pehle se unit hai,
+# isliye conversion_factor = 1 rakhte hain (strip size product_packing me rehta hai).
+APP_DIVIDES_BY_CF = True
 
 
 def to_unit_values(strip_mrp, strip_qty, size):
@@ -666,6 +670,22 @@ def to_unit_values(strip_mrp, strip_qty, size):
     exact = abs(qty * size - units) < 0.05
 
     return unit_mrp, units, exact
+
+
+def is_old_strip_batch(old_initial, old_current, old_mrp, item):
+    """Kya ye pehle wale migration ka batch hai (stock strip me), jisme sale nahi hui?"""
+    old_mrp = float(old_mrp or 0)
+
+    return (
+        item.get('pack_size', 1) > 1
+        and old_initial == old_current                     # sale/purchase nahi hui
+        and old_current == int(float(item.get('strip_qty') or 0))  # strip ginti padi hai
+        and old_current != item.get('quantity')
+        and (
+            abs(old_mrp - float(item.get('mrp') or 0)) <= 0.01
+            or abs(old_mrp - float(item.get('strip_mrp') or 0)) <= 0.01
+        )
+    )
 
 
 def _bulk_import_stock(items, tenant, log_entry, total_items):
@@ -781,7 +801,9 @@ def _bulk_import_stock(items, tenant, log_entry, total_items):
                     product_hsn_code='3004',
 
                     # Strip size (strength wale digits nahi)
-                    conversion_factor=pack_size_from_name(pname),
+                    conversion_factor=(
+                        1 if APP_DIVIDES_BY_CF else pack_size_from_name(pname)
+                    ),
                 )
             )
 
@@ -811,16 +833,30 @@ def _bulk_import_stock(items, tenant, log_entry, total_items):
 
     for pname, prod in product_map.items():
         current_cf = int(prod.conversion_factor or 1)
-        size = current_cf if current_cf > 1 else pack_size_from_name(pname)
+        packed = re.match(r'^(\d+) TAB$', prod.product_packing or '')
+
+        if current_cf > 1:
+            size = current_cf
+        elif pack_size_from_name(pname) > 1:
+            size = pack_size_from_name(pname)
+        else:
+            size = int(packed[1]) if packed else 1
+
         size_map[pname] = size
 
-        if size > 1 and current_cf != size:
-            prod.conversion_factor = size
-            cf_updates.append(prod)
+        if size > 1:
+            target_cf = 1 if APP_DIVIDES_BY_CF else size
+            target_packing = f"{size} TAB"
+
+            if current_cf != target_cf or prod.product_packing != target_packing:
+                prod.conversion_factor = target_cf
+                prod.product_packing = target_packing
+                cf_updates.append(prod)
 
     if cf_updates:
         Products.objects.bulk_update(
-            cf_updates, ['conversion_factor'], batch_size=DB_CHUNK
+            cf_updates, ['conversion_factor', 'product_packing'],
+            batch_size=DB_CHUNK
         )
 
     dbg("conversion_factor updated: %d products", len(cf_updates))
@@ -833,18 +869,20 @@ def _bulk_import_stock(items, tenant, log_entry, total_items):
 
     step_start = time.time()
 
-    # key -> (id, mrp, sale_price)
+    # key -> (id, mrp, sale_price, purchase_price, initial_qty, current_qty)
     existing_rows = {
-        (pid, bn.strip().upper()): (bid, old_mrp, old_sale)
-        for bid, pid, bn, old_mrp, old_sale in StockBatch.objects.filter(
+        (row[1], row[2].strip().upper()): (row[0],) + tuple(row[3:])
+        for row in StockBatch.objects.filter(
             tenant=tenant
         ).values_list(
-            'id', 'product_id', 'batch_number', 'mrp', 'sale_price'
+            'id', 'product_id', 'batch_number', 'mrp', 'sale_price',
+            'purchase_price', 'initial_quantity', 'current_quantity'
         )
     }
 
     existing_batches = set(existing_rows)
     mrp_updates = []
+    stock_fixes = []
 
     dbg(
         "Existing batch keys: %d (%.2fs)",
@@ -889,6 +927,7 @@ def _bulk_import_stock(items, tenant, log_entry, total_items):
 
         item['pack_size'] = size
         item['strip_mrp'] = strip_mrp
+        item['strip_qty'] = float(strip_qty or 0)
         item['mrp'], item['quantity'], exact = to_unit_values(
             strip_mrp, strip_qty, size
         )
@@ -941,37 +980,52 @@ def _bulk_import_stock(items, tenant, log_entry, total_items):
             if key in existing_batches:
                 skipped_duplicate += 1
 
-                # Purane batch ki MRP ko file wali MRP se update karo
-                if key in existing_rows:
-                    batch_id, old_mrp, old_sale = existing_rows[key]
+                if key not in existing_rows:
+                    continue
 
-                    try:
-                        file_mrp = float(item.get('mrp') or 0.0)
-                    except (ValueError, TypeError):
-                        file_mrp = 0.0
+                (batch_id, old_mrp, old_sale, old_purchase,
+                 old_initial, old_current) = existing_rows[key]
 
-                    old_value = float(old_mrp or 0)
+                old_value = float(old_mrp or 0)
 
-                    # Purana strip-wise import: sirf MRP badalne se stock galat rahega
-                    old_strip_import = (
-                        DIVIDE_MRP_IN_IMPORT
-                        and item.get('pack_size', 1) > 1
-                        and abs(old_value - item.get('strip_mrp', 0)) <= 0.01
-                    )
+                # Tablet wale products: purana strip stock units me badlo
+                if item.get('pack_size', 1) > 1:
+                    if is_old_strip_batch(old_initial, old_current, old_mrp, item):
+                        new_mrp = item['mrp']
+                        same_sale = abs(float(old_sale or 0) - old_value) <= 0.001
+                        same_purchase = abs(
+                            float(old_purchase or 0) - round(old_value * 0.8, 2)
+                        ) <= 0.011
 
-                    if old_strip_import:
-                        dbg("ROLLBACK CHAHIYE (strip-wise batch DB me hai): %s batch=%s",
-                            pname, batch_num)
-
-                    elif file_mrp > 0 and abs(old_value - file_mrp) > 0.001:
-                        # Sale price alag set kiya gaya ho to use mat badlo
-                        same_as_mrp = abs(float(old_sale or 0) - old_value) <= 0.001
-
-                        mrp_updates.append(StockBatch(
+                        stock_fixes.append(StockBatch(
                             id=batch_id,
-                            mrp=file_mrp,
-                            sale_price=file_mrp if same_as_mrp else old_sale,
+                            mrp=new_mrp,
+                            sale_price=new_mrp if same_sale else old_sale,
+                            purchase_price=(
+                                round(new_mrp * 0.8, 2) if same_purchase else old_purchase
+                            ),
+                            initial_quantity=item['quantity'],
+                            current_quantity=item['quantity'],
                         ))
+
+                    elif old_current != item['quantity']:
+                        dbg("BATCH NAHI BADLA (check karein): %s batch=%s db_qty=%s file_units=%s",
+                            pname, batch_num, old_current, item['quantity'])
+
+                    continue
+
+                # Baaki products: sirf MRP update
+                file_mrp = float(item.get('mrp') or 0.0)
+
+                if file_mrp > 0 and abs(old_value - file_mrp) > 0.001:
+                    # Sale price alag set kiya gaya ho to use mat badlo
+                    same_as_mrp = abs(float(old_sale or 0) - old_value) <= 0.001
+
+                    mrp_updates.append(StockBatch(
+                        id=batch_id,
+                        mrp=file_mrp,
+                        sale_price=file_mrp if same_as_mrp else old_sale,
+                    ))
 
                 continue
 
@@ -1094,6 +1148,16 @@ def _bulk_import_stock(items, tenant, log_entry, total_items):
             chunk_idx,
             time.time() - chunk_start
         )
+
+    if stock_fixes:
+        StockBatch.objects.bulk_update(
+            stock_fixes,
+            ['mrp', 'sale_price', 'purchase_price',
+             'initial_quantity', 'current_quantity'],
+            batch_size=DB_CHUNK
+        )
+
+    dbg("Purane strip batches units me badle: %d", len(stock_fixes))
 
     if mrp_updates:
         StockBatch.objects.bulk_update(
