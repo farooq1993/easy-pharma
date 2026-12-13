@@ -26,7 +26,7 @@ from easypharma.models.Items import Products, DrugCompany, ProductType, ProductC
 from easypharma.models.purchase_invoice import Supplier
 from easypharma.models.stock import StockBatch
 from dataMigration.models import MigrationLog
-from dataMigration.parsers_old import (
+from dataMigration.parsers import (
     parse_csv_to_rows,
     parse_text_lines_to_rows,
     parse_companies,
