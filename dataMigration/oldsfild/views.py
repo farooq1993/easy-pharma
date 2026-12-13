@@ -24,7 +24,7 @@ from dataMigration.models import MigrationLog
 
 from dataMigration.workers import start_background_migration
 
-from dataMigration.parsers import (
+from dataMigration.parsers_old import (
     parse_csv_to_rows,
     parse_text_lines_to_rows,
     parse_companies,
