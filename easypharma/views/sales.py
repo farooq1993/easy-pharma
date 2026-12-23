@@ -16,6 +16,8 @@ from easypharma.models.Items import Products
 from easypharma.models.print_setup import PrintSetup
 from easypharma.models.sales import (SaleInvoice, SaleItem,
                                     Customer, SalesReturn, SalesReturnItem,PrescriptionReminder)
+from django.http import HttpResponse
+from easypharma.utils.raw_print import print_raw
 import json
 import re
 from datetime import datetime, date, timedelta
@@ -659,7 +661,7 @@ class PrintInvoiceView(LoginRequiredMixin, View):
             
 
         elif ps.paper_size in ['4x6', '8x4']:
-            W = 65
+            W = 61
             template = 'sales/print_invoice.html'
             single = self.generate_bill_text(
                 invoice, ps, W, doctor_display_name, doctor_qualification
@@ -668,6 +670,17 @@ class PrintInvoiceView(LoginRequiredMixin, View):
                 bill_text = single
             else:
                 bill_text = single + "\n" + single  # 2 copies ek ke baad ek
+
+            # LX-310: browser ke bajay seedha printer par (har copy naye page se)
+            count = 1 if ps.print_single_copy else 2
+            try:
+                print_raw("\n\x0c".join([single] * count))
+            except Exception as e:
+                return HttpResponse(f"Print error: {e}", status=500)
+            return HttpResponse(
+                "Bill printer ko bhej diya"
+                "<script>setTimeout(function(){window.close()}, 800)</script>"
+            )
 
         elif ps.paper_size in ['80mm', '58mm']:
             W = 32 if ps.paper_size == '58mm' else 42
@@ -733,9 +746,9 @@ class PrintInvoiceView(LoginRequiredMixin, View):
         # === ITEMS HEADER ===
         # W=65: product(28) + mfg(6) + batch(9) + exp(6) + qty(4) + value(10) = 63 + 2 space = 65
         # W=55: product(22) + mfg(5) + batch(8) + exp(6) + qty(4) + value(10) = 55
-        if W >= 65:
+        if W >= 61:
             lines.append(" " +
-                f"{'PRODUCT':<28}"
+                f"{'PRODUCT':<24}"
                 f"{'MFG':<6}"
                 f"{'BATCH':<9}"
                 f"{'EXP':<6}"
@@ -758,8 +771,8 @@ class PrintInvoiceView(LoginRequiredMixin, View):
         for item in invoice.items.all():
             total_qty += item.quantity
 
-            if W >= 65:
-                product_name = (item.product.product_name or "")[:27].upper()
+            if W >= 61:
+                product_name = (item.product.product_name or "")[:23].upper()
             else:
                 product_name = (item.product.product_name or "")[:21].upper()
 
@@ -773,9 +786,9 @@ class PrintInvoiceView(LoginRequiredMixin, View):
             batch = (item.batch_number or "")[:9]
             exp = item.expiry_date.strftime("%m/%y") if item.expiry_date else ""
 
-            if W >= 65:
+            if W >= 61:
                 lines.append(" " +
-                    f"{product_name:<28}"
+                    f"{product_name:<24}"
                     f"{company_abbr:<6}"
                     f"{batch:<9}"
                     f"{exp:<6}"
@@ -985,19 +998,6 @@ class PrintInvoiceDirectView(LoginRequiredMixin, View):
             return JsonResponse({'success': False, 'error': str(e)})
 
 
-# class PrintInvoiceView(LoginRequiredMixin,View):
-#     template_name = 'sales/print_invoice.html'
-
-#     def get(self, request, invoice_id):
-#         from django.shortcuts import get_object_or_404
-#         from easypharma.models.print_setup import PrintSetup
-#         invoice = get_object_or_404(SaleInvoice, id=invoice_id)
-#         if not invoice.tenant and request.tenant:
-#             invoice.tenant = request.tenant
-#         # Load print settings (use tenant from invoice or request)
-#         tenant = invoice.tenant or request.tenant
-#         ps, _ = PrintSetup.objects.get_or_create(tenant=tenant)
-#         return render(request, self.template_name, {'invoice': invoice, 'ps': ps})
 
 class SaleListView(LoginRequiredMixin, View):
     template_name = 'sales/list.html'
