@@ -3,7 +3,7 @@
 <head><meta charset="utf-8"><title>Print Bill</title></head>
 <body>
 <p id="status">Printing...</p>
-<button onclick="sendBill()">Dobara Print</button>
+<button onclick="sendBill()">If not Print click here</button>
 <pre>{{ bill_text }}</pre>
 {{ bill_text|json_script:"bill-data" }}
 <script>
@@ -17,9 +17,9 @@ async function sendBill() {
       body: JSON.stringify({bill_text: JSON.parse(document.getElementById('bill-data').textContent)})
     });
     const data = await res.json();
-    status.textContent = res.ok ? 'Bill printer ko bhej diya' : 'Print error: ' + data.message;
+    status.textContent = res.ok ? 'Bill shared to printer' : 'Print error: ' + data.message;
   } catch (e) {
-    status.textContent = 'Print agent se connect nahi hua. Check karein ki wo chal raha hai.';
+    status.textContent = 'Print agent not responding.';
   }
 }
 window.addEventListener('load', sendBill);
