@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>Print Bill</title></head>
+<body>
+<p id="status">Printing...</p>
+<button onclick="sendBill()">Dobara Print</button>
+<pre>{{ bill_text }}</pre>
+{{ bill_text|json_script:"bill-data" }}
+<script>
+async function sendBill() {
+  const status = document.getElementById('status');
+  status.textContent = 'Printing...';
+  try {
+    const res = await fetch('http://127.0.0.1:17171/print', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({bill_text: JSON.parse(document.getElementById('bill-data').textContent)})
+    });
+    const data = await res.json();
+    status.textContent = res.ok ? 'Bill printer ko bhej diya' : 'Print error: ' + data.message;
+  } catch (e) {
+    status.textContent = 'Print agent se connect nahi hua. Check karein ki wo chal raha hai.';
+  }
+}
+window.addEventListener('load', sendBill);
+</script>
+</body>
+</html>
