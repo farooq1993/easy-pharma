@@ -194,6 +194,31 @@ body.print-size-58mm      #invoicePreview { width:58mm !important; min-height:80
   .ps-form-col { flex: 0 0 100%; width: 100%; }
   .ps-preview-col { position: static; width: 100%; }
 }
+
+/* ── LX-310 readable bill (4x6 and 8x4) ── */
+#invoicePreview.print-size-4x6, #invoicePreview.print-size-8x4 { font-size:11pt !important; font-weight:bold; color:#000; line-height:1.2 !important; }
+#invoicePreview.print-size-4x6 *, #invoicePreview.print-size-8x4 * { color:#000 !important; }
+#invoicePreview.print-size-4x6 .inv-pharmacy h2, #invoicePreview.print-size-8x4 .inv-pharmacy h2 { font-size:16pt; font-weight:bold; }
+#invoicePreview.print-size-4x6 .inv-pharmacy p, #invoicePreview.print-size-8x4 .inv-pharmacy p,
+#invoicePreview.print-size-4x6 #prev-custom-header, #invoicePreview.print-size-8x4 #prev-custom-header,
+#invoicePreview.print-size-4x6 .inv-no, #invoicePreview.print-size-8x4 .inv-no,
+#invoicePreview.print-size-4x6 .inv-grid-col b, #invoicePreview.print-size-8x4 .inv-grid-col b,
+#invoicePreview.print-size-4x6 .inv-grid-col p, #invoicePreview.print-size-8x4 .inv-grid-col p,
+#invoicePreview.print-size-4x6 .inv-sigs, #invoicePreview.print-size-8x4 .inv-sigs,
+#invoicePreview.print-size-4x6 .inv-footer, #invoicePreview.print-size-8x4 .inv-footer { font-size:10pt !important; }
+#invoicePreview.print-size-4x6 .inv-title, #invoicePreview.print-size-8x4 .inv-title { font-size:12pt; margin:2px 0; }
+#invoicePreview.print-size-4x6 .inv-divider, #invoicePreview.print-size-8x4 .inv-divider { margin:3px 0; }
+#invoicePreview.print-size-4x6 .inv-grid, #invoicePreview.print-size-8x4 .inv-grid { margin:3px 0; }
+#invoicePreview.print-size-4x6 .inv-grid-col p, #invoicePreview.print-size-8x4 .inv-grid-col p { margin:0 0 1px; }
+#invoicePreview.print-size-4x6 table, #invoicePreview.print-size-8x4 table { font-size:10pt; }
+#invoicePreview.print-size-4x6 th, #invoicePreview.print-size-8x4 th, #invoicePreview.print-size-4x6 td, #invoicePreview.print-size-8x4 td { border:none; border-bottom:1px dashed #000; background:none; }
+#invoicePreview.print-size-4x6 td div, #invoicePreview.print-size-8x4 td div { font-size:9pt !important; }
+#invoicePreview.print-size-4x6 .inv-totals, #invoicePreview.print-size-8x4 .inv-totals { font-size:11pt; max-width:60%; margin-top:4px; }
+#invoicePreview.print-size-4x6 .inv-total-bold, #invoicePreview.print-size-8x4 .inv-total-bold { font-size:14pt; }
+#invoicePreview.print-size-4x6 .inv-sigs, #invoicePreview.print-size-8x4 .inv-sigs { margin-top:6px; }
+#invoicePreview.print-size-4x6 .inv-sig-line, #invoicePreview.print-size-8x4 .inv-sig-line { margin-top:18px; }
+#invoicePreview.print-size-4x6 .inv-footer, #invoicePreview.print-size-8x4 .inv-footer { margin-top:4px; padding-top:3px; }
+#invoicePreview.print-size-4x6 .inv-footer p, #invoicePreview.print-size-8x4 .inv-footer p { margin:0; }
 </style>
 
 <div class="container-fluid py-4">
@@ -525,7 +550,7 @@ const PAPER_SIZES = {
   'A4':   { cssSize: 'A4',           w: '210mm',    h: '297mm',    previewW: '100%',  previewH: '',      fs: '',      lh: '',    pad: '' },
   'A5':   { cssSize: 'A5',           w: '148.5mm',  h: '210mm',    previewW: '70%',   previewH: '210mm', fs: '8pt',   lh: '1.15', pad: '8mm' },
   '4x6':  { cssSize: '4in 6in',      w: '101.6mm',  h: '152.4mm',  previewW: '380px', previewH: '570px', fs: '11px',  lh: '1.3', pad: '12px' },
-  '8x4':  { cssSize: '203.2mm 101.6mm', w: '203.2mm', h: '101.6mm', previewW: '380px', previewH: '180px', fs: '9px',  lh: '1.3', pad: '8px' },
+  '8x4':  { cssSize: '203.2mm 101.6mm', w: '203.2mm', h: '101.6mm', previewW: '100%',  previewH: '',      fs: '',  lh: '1.3', pad: '8px' },
   '80mm': { cssSize: '80mm 200mm',   w: '80mm',     h: '200mm',    previewW: '300px', previewH: '',      fs: '',      lh: '',    pad: '' },
   '58mm': { cssSize: '58mm 160mm',   w: '58mm',     h: '160mm',    previewW: '218px', previewH: '',      fs: '',      lh: '',    pad: '' },
 };

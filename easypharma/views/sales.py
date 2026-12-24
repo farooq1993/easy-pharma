@@ -3,7 +3,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from django.views import View
 from django.utils import timezone
 from django.shortcuts import render, redirect, get_object_or_404
-from django.http import JsonResponse
+from django.http import Http404, JsonResponse
 from django.contrib import messages
 from django.db import IntegrityError, transaction
 from django.contrib.auth.mixins import LoginRequiredMixin
@@ -16,6 +16,9 @@ from easypharma.models.Items import Products
 from easypharma.models.print_setup import PrintSetup
 from easypharma.models.sales import (SaleInvoice, SaleItem,
                                     Customer, SalesReturn, SalesReturnItem,PrescriptionReminder)
+# from django.http import HttpResponse
+# from easypharma.utils.raw_print import print_raw
+
 import json
 import re
 from datetime import datetime, date, timedelta
@@ -636,14 +639,16 @@ class PrintInvoiceView(LoginRequiredMixin, View):
         return doctor_display_name, doctor_qualification
 
     def get(self, request, invoice_id):
+        if not request.tenant:
+            raise Http404
+
+        # sirf apni pharmacy ka bill
         invoice = get_object_or_404(
             SaleInvoice.objects.prefetch_related('items', 'items__product'),
-            id=invoice_id
+            id=invoice_id,
+            tenant=request.tenant,
         )
-
-        if not invoice.tenant and request.tenant:
-            invoice.tenant = request.tenant
-        tenant = invoice.tenant or request.tenant
+        tenant = request.tenant
 
         ps, _ = PrintSetup.objects.get_or_create(tenant=tenant)
         total_qty = sum(item.quantity for item in invoice.items.all())
@@ -659,15 +664,13 @@ class PrintInvoiceView(LoginRequiredMixin, View):
             
 
         elif ps.paper_size in ['4x6', '8x4']:
-            W = 65
-            template = 'sales/print_invoice.html'
+            W = 49  # LX-310 par 10 CPI
+            template = 'sales/print_invoice_dotmatrix.html'
             single = self.generate_bill_text(
                 invoice, ps, W, doctor_display_name, doctor_qualification
             )
-            if ps.print_single_copy:
-                bill_text = single
-            else:
-                bill_text = single + "\n" + single  # 2 copies ek ke baad ek
+            count = 1 if ps.print_single_copy else 2
+            bill_text = "\n\x0c".join([single] * count)  # har copy naye page se
 
         elif ps.paper_size in ['80mm', '58mm']:
             W = 32 if ps.paper_size == '58mm' else 42
@@ -697,12 +700,19 @@ class PrintInvoiceView(LoginRequiredMixin, View):
 
     def generate_bill_text(self, invoice, ps, W, doctor_display_name=None, doctor_qualification=''):
         lines = []
-        lines.append(" ")
+        if W != 49:  # dot matrix par upar khali line nahi
+            lines.append(" ")
         invoice_date = invoice.created_at.strftime('%d/%m/%Y')
         # === HEADER ===
-        lines.append(" " + invoice.tenant.pharmacy_name.upper()[:W])
+        def heading(text):  # dot matrix par beech mein
+            text = text.upper()[:W]
+            return " " + (text.center(W).rstrip() if W == 49 else text)
+
+        lines.append(heading(invoice.tenant.pharmacy_name))
+        if W == 49:
+            lines.append("")  # naam aur address ke beech gap
         if invoice.tenant.address:
-            lines.append(" " + invoice.tenant.address.upper()[:W])
+            lines.append(heading(invoice.tenant.address))
 
         # DL number
         if ps.show_dl_details and invoice.tenant.license_number:
@@ -730,12 +740,22 @@ class PrintInvoiceView(LoginRequiredMixin, View):
         lines.append(" " + doctor_line[:W])
         lines.append(" " + "-" * W)
 
+        table_start = len(lines)
         # === ITEMS HEADER ===
         # W=65: product(28) + mfg(6) + batch(9) + exp(6) + qty(4) + value(10) = 63 + 2 space = 65
         # W=55: product(22) + mfg(5) + batch(8) + exp(6) + qty(4) + value(10) = 55
-        if W >= 65:
+        if W == 49:
             lines.append(" " +
-                f"{'PRODUCT':<28}"
+                f"{'PRODUCT':<16}"
+                f"{'MFG':<6}"
+                f"{'BATCH':<10}"
+                f"{'EXP':<5}"
+                f"{'QT':>3}"
+                f"{'VALUE':>8}"
+            )
+        elif W >= 61:
+            lines.append(" " +
+                f"{'PRODUCT':<24}"
                 f"{'MFG':<6}"
                 f"{'BATCH':<9}"
                 f"{'EXP':<6}"
@@ -758,8 +778,8 @@ class PrintInvoiceView(LoginRequiredMixin, View):
         for item in invoice.items.all():
             total_qty += item.quantity
 
-            if W >= 65:
-                product_name = (item.product.product_name or "")[:27].upper()
+            if W >= 61:
+                product_name = (item.product.product_name or "")[:23].upper()
             else:
                 product_name = (item.product.product_name or "")[:21].upper()
 
@@ -773,9 +793,22 @@ class PrintInvoiceView(LoginRequiredMixin, View):
             batch = (item.batch_number or "")[:9]
             exp = item.expiry_date.strftime("%m/%y") if item.expiry_date else ""
 
-            if W >= 65:
+            if W == 49:
+                # lamba naam kaatne ke bajay agli line par
+                name = (item.product.product_name or "").upper()
                 lines.append(" " +
-                    f"{product_name:<28}"
+                    f"{name[:15]:<16}"
+                    f"{company_abbr[:5]:<6}"
+                    f"{batch:<10}"
+                    f"{exp:<5}"
+                    f"{item.quantity:>3}"
+                    f"{float(item.total_amount):>8.2f}"
+                )
+                for start in range(15, len(name), 50):
+                    lines.append("  " + name[start:start + 48])
+            elif W >= 61:
+                lines.append(" " +
+                    f"{product_name:<24}"
                     f"{company_abbr:<6}"
                     f"{batch:<9}"
                     f"{exp:<6}"
@@ -843,6 +876,12 @@ class PrintInvoiceView(LoginRequiredMixin, View):
 
         lines.append(" " + f"{'NET AMOUNT :':<20}{invoice.total_amount:>10.2f}")
         lines.append(" " + "-" * W)
+
+        # product aur total wala hissa 1 space right (dashed lines wahi rahengi)
+        if W == 49:
+            for i in range(table_start, len(lines)):
+                if not lines[i].lstrip().startswith("--"):
+                    lines[i] = " " + lines[i]
 
         # Signature (dot matrix me text se)
         if ps.show_pharmacist_signature:
@@ -985,19 +1024,6 @@ class PrintInvoiceDirectView(LoginRequiredMixin, View):
             return JsonResponse({'success': False, 'error': str(e)})
 
 
-# class PrintInvoiceView(LoginRequiredMixin,View):
-#     template_name = 'sales/print_invoice.html'
-
-#     def get(self, request, invoice_id):
-#         from django.shortcuts import get_object_or_404
-#         from easypharma.models.print_setup import PrintSetup
-#         invoice = get_object_or_404(SaleInvoice, id=invoice_id)
-#         if not invoice.tenant and request.tenant:
-#             invoice.tenant = request.tenant
-#         # Load print settings (use tenant from invoice or request)
-#         tenant = invoice.tenant or request.tenant
-#         ps, _ = PrintSetup.objects.get_or_create(tenant=tenant)
-#         return render(request, self.template_name, {'invoice': invoice, 'ps': ps})
 
 class SaleListView(LoginRequiredMixin, View):
     template_name = 'sales/list.html'
