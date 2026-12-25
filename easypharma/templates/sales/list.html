@@ -161,11 +161,11 @@
                             </td>
                             <td class="text-end pe-4 text-nowrap">
                                 <div class="d-inline-flex align-items-center gap-1">
-                                    <a href="{% url 'pos_print' invoice.id %}" onclick="event.preventDefault(); printBill({{ invoice.id }});"
+                                    <button type="button" onclick="printBill({{ invoice.id }})"
                                         class="btn btn-sm btn-outline-primary rounded-pill px-2 py-1 shadow-sm d-inline-flex align-items-center gap-1"
                                         style="font-size: 0.76rem; font-weight: 600;" title="Print Bill">
                                         <i class="fas fa-print"></i> <span>Print</span>
-                                    </a>
+                                    </button>
                                     <a href="{% url 'pos_edit' invoice.id %}"
                                         class="btn btn-sm btn-outline-secondary rounded-pill px-2 py-1 shadow-sm d-inline-flex align-items-center gap-1"
                                         style="font-size: 0.76rem; font-weight: 600;" title="Edit Bill">
@@ -302,7 +302,7 @@ window.printBill = async function (invoiceId) {
             body: JSON.stringify({ bill_text: billText })
         });
         if (!res.ok) throw new Error((await res.json()).message);
-        if (typeof showToast === 'function') showToast('Bill printing', 'success');
+        if (typeof showToast === 'function') showToast('Bill printer ko bhej diya', 'success');
     } catch (err) {
         console.error('Print agent error:', err);
         notify('Print nahi hua. Check karein ki EasyPrint chal raha hai.', 'error');

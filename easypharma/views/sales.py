@@ -664,10 +664,9 @@ class PrintInvoiceView(LoginRequiredMixin, View):
             
 
         elif ps.paper_size in ['4x6', '8x4']:
-            W = 49  # LX-310 par 10 CPI
             template = 'sales/print_invoice_dotmatrix.html'
-            single = self.generate_bill_text(
-                invoice, ps, W, doctor_display_name, doctor_qualification
+            single = self.generate_dotmatrix_text(
+                invoice, ps, doctor_display_name, doctor_qualification
             )
             count = 1 if ps.print_single_copy else 2
             bill_text = "\n\x0c".join([single] * count)  # har copy naye page se
@@ -701,6 +700,112 @@ class PrintInvoiceView(LoginRequiredMixin, View):
             'doctor_display_name': doctor_display_name,
             'doctor_qualification': doctor_qualification,
         })
+
+    def generate_dotmatrix_text(self, invoice, ps, doctor_display_name, doctor_qualification=''):
+        """LX-310, 6x4 form, condensed font. Pehli line (firm name) bade font mein chhapti hai."""
+        import textwrap
+
+        W = 80
+        tenant = invoice.tenant
+        dash = " " + "-" * W
+
+        def center(text):
+            return (" " + text.center(W)).rstrip()[:W + 1]
+
+        def two(left, right, width=W):
+            room = width - len(right) - 1
+            return " " + f"{left[:room]:<{room}} {right}"
+
+        # 47 = bade font (10 CPI) mein beech ki jagah
+        lines = [(" " + tenant.pharmacy_name.upper().center(47)).rstrip()]
+        if tenant.address:
+            for part in textwrap.wrap(tenant.address.upper(), W):
+                lines.append(center(part))
+        if tenant.phone:
+            lines.append(center(f"Ph. {tenant.phone}"))
+        if ps.show_dl_details and tenant.license_number:
+            dl = f"DL.No. {tenant.license_number}"
+            if getattr(tenant, 'food_lic', ''):
+                dl += f"  Food Lic. {tenant.food_lic}"
+            lines.append(center(dl))
+        if ps.show_gst_details and getattr(tenant, 'gst_number', ''):
+            lines.append(center(f"GSTIN {tenant.gst_number}"))
+        for extra in (ps.custom_header or '').splitlines():
+            lines.append(center(extra))
+
+        # Footer mein "Subject to ..." wali line ho to wahi neeche chhapegi
+        footer_lines = (ps.custom_footer or '').strip().splitlines()
+        own_line = next((t.strip() for t in footer_lines if t.strip().lower().startswith('subject to')), '')
+        footer = "\n".join(t for t in footer_lines if t.strip() and t.strip() != own_line)
+        composition = 'COMPOSITION' in footer.upper()
+        tax = float(invoice.tax_amount or 0)
+        title = "Bill of Supply" if composition or tax == 0 else "Tax Invoice"
+
+        doctor = doctor_display_name or invoice.doctor_name or 'SELF'
+        if doctor_qualification:
+            doctor += f" ({doctor_qualification})"
+        right = [
+            title,
+            f"Cash Memo No. {invoice.invoice_number}",
+            f"Cash Memo Dt. {invoice.created_at.strftime('%d/%m/%Y')}",
+        ]
+        right_width = max(map(len, right))
+        left = [
+            f"Patient : {(invoice.patient_name or 'CASH CUSTOMER').upper()}",
+            f"          {(invoice.patient_address or '').upper()}",
+            f"Doctor  : {doctor.upper()}",
+        ]
+        for l, r in zip(left, right):
+            lines.append(two(l, f"{r:<{right_width}}"))
+
+        def row(sr, name, pkg, mfg, batch, exp, qty, amount):
+            return (f" {sr:>2} {name:<31}{pkg[:7]:<8}{mfg[:5]:<6}{batch[:10]:<11}"
+                    f"{exp:<6}{qty:>4}{amount:>10}")
+
+        lines.append(dash)
+        lines.append(row("Sr", "Name of Product", "Pkg.", "Mfg.", "Batch No", "Exp.", "Qty", "Amount"))
+        lines.append(dash)
+
+        items = invoice.items.all()
+        for sr, item in enumerate(items, 1):
+            product = item.product
+            names = textwrap.wrap((product.product_name or '').upper(), 30) or ['']
+            company = product.compny_name
+            mfg = ((company.sht_name or company.company_name or '') if company else '').upper()
+            packing = str(getattr(product, 'product_packing', None)
+                          or getattr(product, 'packing', None) or '')
+            exp = item.expiry_date.strftime('%m/%y') if item.expiry_date else ''
+            lines.append(row(sr, names[0], packing, mfg, item.batch_number or '', exp,
+                             item.quantity, f"{float(item.total_amount):.2f}"))
+            for more in names[1:]:
+                lines.append("    " + more)
+
+        # chhota bill ho to bhi total neeche rahe
+        for _ in range(6 - len(items)):
+            lines.append("")
+
+        net = float(invoice.total_amount)
+        discount = float(invoice.discount_amount or 0)
+        gross = f"Gross: {net + discount:.2f}"
+        if discount > 0:
+            gross += f"   Disc: {discount:.2f}"
+        if title == "Tax Invoice":
+            gross += f"   (GST incl.: {tax:.2f})"
+
+        lines.append(dash)
+        lines.append(two(gross, f"Net: {net:>10.2f}"))
+        lines.append(" GET WELL SOON......")
+        for i, text in enumerate(footer.splitlines()):
+            prefix = "Remark : " if i == 0 else "         "
+            lines.append(" " + (prefix + text)[:W])
+
+        city = getattr(tenant, 'city', None)
+        jurisdiction = f"Subject to {str(city).upper()} Jurisdiction" if city else ""
+        jurisdiction = own_line or jurisdiction
+        sign = "PHARMACIST" if ps.show_pharmacist_signature else ""
+        lines.append(two(jurisdiction, sign).rstrip())
+
+        return "\n".join(lines)
 
     def generate_bill_text(self, invoice, ps, W, doctor_display_name=None, doctor_qualification=''):
         import textwrap
@@ -910,6 +1015,7 @@ class PrintInvoiceView(LoginRequiredMixin, View):
         lines.append(" " + "-" * W)
 
         return "\n".join(lines)
+    
     
 class PrintInvoiceDirectView(LoginRequiredMixin, View):
 
