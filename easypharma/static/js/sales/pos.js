@@ -1,4 +1,4 @@
-    function isExpired(expiryStr) {
+function isExpired(expiryStr) {
         if (!expiryStr || expiryStr === '—') return false;
         const today = new Date();
         const currentYear = today.getFullYear();
@@ -747,6 +747,34 @@
         renderCart();
         calculateDiscount('amt');
     }
+
+// Bill seedha EasyPrint agent (exe) se LX-310 par, bina preview ke
+    window.printBill = async function (invoiceId) {
+        const pageUrl = `/pos/print/${invoiceId}/`;
+        const notify = (msg, type) => (typeof showToast === 'function' ? showToast(msg, type) : alert(msg));
+        let billText;
+        try {
+            const resp = await fetch(`${pageUrl}?json=1`, { cache: 'no-store' });
+            billText = (await resp.json()).bill_text;
+            if (!billText) throw new Error('bill_text nahi mila');
+        } catch (err) {
+            // A4 / thermal setup: purana preview page
+            if (!window.open(pageUrl, '_blank')) window.location.href = pageUrl;
+            return;
+        }
+        try {
+            const res = await fetch('http://127.0.0.1:17171/print', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ bill_text: billText })
+            });
+            if (!res.ok) throw new Error((await res.json()).message);
+            if (typeof showToast === 'function') showToast('Bill printer ko bhej diya', 'success');
+        } catch (err) {
+            console.error('Print agent error:', err);
+            notify('Print nahi hua. Check karein ki EasyPrint chal raha hai.', 'error');
+        }
+    };
 
     function printInvoiceOffline(data) {
         const W = printSetup.paperSize === '58mm' ? 32 : (printSetup.paperSize === '80mm' ? 42 : 55);
@@ -2487,19 +2515,7 @@
                     
                     document.getElementById('btnSuccessPrint').style.display = 'inline-block';
                     document.getElementById('btnSuccessPrint').onclick = async () => {
-                        try {
-                            const directResp = await fetch(`/pos/print-direct/${result.invoice_id}/`);
-                            const directRes = await directResp.json();
-                            if (directRes.success) {
-                                showToast(`Printing directly to "${directRes.printer}"...`, 'success');
-                            } else {
-                                console.warn("Direct printing failed: " + directRes.error);
-                                window.open(`/pos/print/${result.invoice_id}/`, '_blank');
-                            }
-                        } catch (err) {
-                            console.error("Direct printing request error: ", err);
-                            window.open(`/pos/print/${result.invoice_id}/`, '_blank');
-                        }
+                        await window.printBill(result.invoice_id);
                         setTimeout(() => resetPOS(result.next_invoice_number), 500);
                     };
                     
@@ -3441,4 +3457,3 @@ function addNewBill() {
             }
         });
     }
-
