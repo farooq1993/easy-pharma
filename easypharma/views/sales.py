@@ -686,6 +686,10 @@ class PrintInvoiceView(LoginRequiredMixin, View):
                 invoice, ps, W, doctor_display_name, doctor_qualification
             )
 
+        # Print button ke liye sirf bill text (bina preview)
+        if request.GET.get('json') and template.endswith('dotmatrix.html'):
+            return JsonResponse({'bill_text': bill_text})
+
         copies = ['ORIGINAL'] if ps.print_single_copy else ['ORIGINAL', 'DUPLICATE']
 
         return render(request, template, {
@@ -699,6 +703,7 @@ class PrintInvoiceView(LoginRequiredMixin, View):
         })
 
     def generate_bill_text(self, invoice, ps, W, doctor_display_name=None, doctor_qualification=''):
+        import textwrap
         lines = []
         if W != 49:  # dot matrix par upar khali line nahi
             lines.append(" ")
@@ -796,16 +801,17 @@ class PrintInvoiceView(LoginRequiredMixin, View):
             if W == 49:
                 # lamba naam kaatne ke bajay agli line par
                 name = (item.product.product_name or "").upper()
+                parts = textwrap.wrap(name, 15, break_on_hyphens=False) or [""]
                 lines.append(" " +
-                    f"{name[:15]:<16}"
+                    f"{parts[0]:<16}"
                     f"{company_abbr[:5]:<6}"
                     f"{batch:<10}"
                     f"{exp:<5}"
                     f"{item.quantity:>3}"
                     f"{float(item.total_amount):>8.2f}"
                 )
-                for start in range(15, len(name), 50):
-                    lines.append("  " + name[start:start + 48])
+                for more in textwrap.wrap(" ".join(parts[1:]), 46):
+                    lines.append("  " + more)
             elif W >= 61:
                 lines.append(" " +
                     f"{product_name:<24}"
@@ -904,8 +910,7 @@ class PrintInvoiceView(LoginRequiredMixin, View):
         lines.append(" " + "-" * W)
 
         return "\n".join(lines)
-
-
+    
 class PrintInvoiceDirectView(LoginRequiredMixin, View):
 
     def get(self, request, invoice_id):
