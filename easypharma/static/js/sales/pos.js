@@ -2311,7 +2311,8 @@ function isExpired(expiryStr) {
             }
 
             // Update footer counters
-            const itemCount = cart.reduce((sum, item) => sum + (parseInt(item.quantity) || 0), 0);
+            // Items = list me kitne product hain (qty ka jod nahi)
+            const itemCount = cart.length;
             document.getElementById('cartItemCount').innerText = `${itemCount} item${itemCount !== 1 ? 's' : ''}`;
             document.getElementById('cartTotal').innerText = grandTotal.toFixed(2);
         } catch (e) {

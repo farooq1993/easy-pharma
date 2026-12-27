@@ -656,13 +656,11 @@
     .pos-patient { flex: none; overflow: visible; }
 
     .pos-pay { position: fixed; z-index: 990; left: var(--sidebar-width, 280px); right: 0; bottom: 0; max-height: 75dvh; overflow-y: auto; border-radius: 16px 16px 0 0; background: var(--surface); box-shadow: 0 -8px 24px rgba(22,36,31,.14); padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)); }
-    .pos-pay .pos-breakup, .pos-pay .pos-discount-fields, .pos-pay .pos-clear { display: none; }
-    .pos-pay-open .pos-breakup, .pos-pay-open .pos-discount-fields, .pos-pay-open .pos-clear { display: grid; }
     .pos-pay-footer { flex-direction: row; align-items: stretch; }
     .pos-total { flex: 1; min-width: 0; gap: 8px; }
     .pos-total strong { font-size: 1.35rem; }
     .pos-actions { flex: 0 1 46%; }
-    .pos-more { display: block; border: 0; background: none; padding: 4px 0; color: #8fe3d2; font-size: .75rem; font-weight: 800; white-space: nowrap; }
+    .pos-more { display: none; border: 0; background: none; padding: 4px 0; color: #8fe3d2; font-size: .75rem; font-weight: 800; white-space: nowrap; }
     .pos-submit { justify-content: center; gap: 8px; white-space: nowrap; padding-inline: 10px !important; }
     .pos-submit kbd { display: none; }
 
@@ -682,8 +680,6 @@
     .pos-total { padding-inline: 8px; }
     .pos-total strong { font-size: 1.15rem; }
     .pos-actions { flex-basis: 40%; }
-    .pos-pay-open .pos-pay-footer { flex-direction: column; }
-    .pos-pay-open .pos-actions { flex-basis: auto; }
     .pos-submit { font-size: .8rem; }
     .pos-submit i { display: none; }
 }
@@ -737,9 +733,6 @@ body { background: #eef2f0; }
 }
 @media (max-width: 991.98px) {
     .pos-pay { background: #fff; }
-    .pos-pay .pos-quick-disc { display: none; }
-    .pos-pay-open .pos-quick-disc { display: grid; }
-    .pos-quick-disc button { min-height: 36px; }
     .pos-total small { display: none; }
     .cart-row .pos-qty-cell .qty-input { height: 40px; }
     .pos-step { width: 38px; height: 40px; }
@@ -750,4 +743,52 @@ body { background: #eef2f0; }
 }
 @container (max-width: 640px) {
     #posTable tbody tr.cart-row > td { background: transparent !important; box-shadow: none; }
+}
+
+/* ══ Phone fixes v3.3 ══ */
+.pos-side .invalid-feedback { font-size: .72rem; line-height: 1.25; margin-top: 2px; }
+@media (max-width: 575.98px) {
+    /* Search ko poori jagah, bill no. neeche chhoti line me */
+    .pos-toolbar { flex-wrap: wrap; gap: 4px 8px; }
+    .pos-toolbar .pos-search-shell { flex: 1 1 0; }
+    .pos-billno { flex: 0 0 100%; flex-direction: row; justify-content: flex-end; }
+    #runningBillNumber { padding: 3px 8px; }
+    .pos-fields .pos-field:nth-child(-n+2) { grid-column: 1 / -1; }
+    .pos-side-head button[onclick="focusPatientDetails()"] { display: none; }
+}
+
+/* ══ v3.4: tablet/mobile par discount section hamesha dikhe ══ */
+@media (max-width: 991.98px) {
+    .pos-workspace, .pos-workspace.pos-pay-open { padding-bottom: calc(var(--pos-pay-h, 240px) + 12px); }
+    .pos-pay { gap: 6px; }
+    .pos-pay .pos-breakup div { flex-direction: row; align-items: baseline; justify-content: center; gap: 4px; }
+    .pos-pay .pos-field-label { display: none; }
+    .pos-pay .pos-discount-fields .form-control { height: 36px; }
+    .pos-pay .pos-discount-fields .pos-field { display: flex; align-items: center; gap: 6px; }
+    .pos-pay .pos-discount-fields .pos-field::before { color: var(--muted); font-size: .7rem; font-weight: 800; white-space: nowrap; }
+    .pos-pay .pos-discount-fields .pos-field:first-child::before { content: "Disc ₹"; }
+    .pos-pay .pos-discount-fields .pos-field:last-child::before { content: "Disc %"; }
+    .pos-quick-disc button { min-height: 28px; }
+    .pos-modes .payment-btn { min-height: 34px; padding-block: 4px; }
+}
+/* Phone: Clear button hata kar jagah bachao (cart me Clear Cart hai) */
+@media (max-width: 575.98px) {
+    .pos-pay .pos-clear { display: none; }
+    .pos-pay .pos-breakup span { font-size: .56rem; }
+    .pos-pay .pos-breakup b { font-size: .75rem; }
+}
+/* Tablet: do column, taaki panel patla rahe */
+@media (min-width: 576px) and (max-width: 768px) {
+    .pos-pay { display: grid; grid-template-columns: 1fr 1fr; align-content: end; column-gap: 12px; }
+    .pos-pay .pos-breakup { grid-area: 1 / 1; align-self: center; }
+    .pos-pay .pos-discount-fields { grid-area: 2 / 1; }
+    .pos-pay .pos-quick-disc { grid-area: 3 / 1; }
+    .pos-pay .pos-modes { grid-area: 1 / 2; }
+    .pos-pay .pos-pay-footer { grid-area: 2 / 2 / span 2; }
+    .pos-actions { flex-basis: 52%; }
+}
+/* Bahut chhoti height (phone aada / keyboard khula): button se kholo */
+@media (max-width: 991.98px) and (max-height: 520px) {
+    .pos-more { display: block; }
+    .pos-workspace:not(.pos-pay-open) .pos-pay:not(:focus-within) > :is(.pos-breakup, .pos-discount-fields, .pos-quick-disc) { display: none; }
 }
