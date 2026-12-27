@@ -1,5 +1,4 @@
-
-    /* ══════════════════════════════════════════════════
+/* ══════════════════════════════════════════════════
        DESIGN TOKENS — Pharmacy POS
        Palette: deep clinical teal (brand/trust) + emerald
        (money/success) + amber (caution/schedule) on a warm
@@ -453,21 +452,6 @@
     background-color: #ffffff !important;
 }
 
-.pos-checkout-column { align-self: flex-start; }
-.pos-checkout-card { position: sticky; top: 1rem; }
-.pos-cart-scroll {
-    min-height: min(52vh, 500px);
-}
-.pos-cart-scroll #posTable thead th {
-    position: sticky;
-    top: 0;
-    z-index: 2;
-    background: var(--bg);
-}
-.pos-checkout-card .card-body { gap: 0.25rem; }
-.pos-checkout-card .summary-card { margin-bottom: 1rem !important; }
-.pos-checkout-card .payment-modes { margin-bottom: 1rem !important; }
-
 @media (max-width: 575.98px) {
     #searchResults {
         max-height: 52vh;
@@ -498,173 +482,6 @@
    }
 }
 
-.pos-workspace { max-width: 1680px; margin: 0 auto; }
-.pos-workspace { padding-bottom: calc(104px + env(safe-area-inset-bottom, 0px)) !important; }
-.pos-search-row {
-    position: sticky;
-    top: 72px;
-    z-index: 997;
-    padding-block: 0.4rem;
-    background: var(--bg);
-}
-.pos-page-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-    margin: 0.35rem 0 1.25rem;
-}
-.pos-page-eyebrow {
-    color: var(--brand);
-    font-size: 0.68rem;
-    font-weight: 800;
-    letter-spacing: 0.12em;
-}
-.pos-page-title {
-    display: flex;
-    align-items: baseline;
-    gap: 0.7rem;
-    margin: 0.25rem 0 0;
-    color: var(--ink);
-    font-size: clamp(1.45rem, 2.4vw, 2rem);
-    font-weight: 800;
-}
-.pos-page-title span {
-    color: var(--muted);
-    font-family: 'Inter', sans-serif;
-    font-size: 0.8rem;
-    font-weight: 600;
-    letter-spacing: 0;
-}
-.pos-page-subtitle { margin: 0.25rem 0 0; color: var(--muted); font-size: 0.82rem; }
-.pos-page-header #posBackBtn { flex: 0 0 auto; }
-
-.pos-search-shell {
-    padding: 0.25rem;
-    border: 1px solid rgba(12,107,88,.18);
-    border-radius: 18px;
-    background: var(--surface);
-    box-shadow: 0 8px 24px rgba(22,36,31,.08);
-}
-.pos-search-shell #productSearch {
-    min-height: 60px !important;
-    border: 0 !important;
-    border-radius: 14px !important;
-    background: transparent !important;
-    box-shadow: none !important;
-    font-size: 1rem !important;
-    font-weight: 600;
-}
-.pos-search-shell:focus-within {
-    border-color: var(--brand);
-    box-shadow: 0 0 0 4px rgba(12,107,88,.12), 0 10px 28px rgba(22,36,31,.08);
-}
-.pos-search-shell #productSearch:focus { padding-left: 3rem; }
-.pos-search-shell > .fa-search { z-index: 1; }
-.pos-search-shortcut { color: var(--muted); }
-
-.pos-main-layout { align-items: flex-start; }
-.pos-cart-card, .pos-checkout-card { overflow: visible; }
-.pos-cart-card { overflow: hidden; }
-.pos-cart-card > .card-header { padding: 1rem 1.25rem !important; }
-.pos-cart-card > .card-header h5 { color: var(--ink) !important; }
-.pos-cart-caption { color: var(--muted); font-size: 0.72rem; }
-.pos-cart-scroll { border-radius: 0 0 var(--r-lg) var(--r-lg); }
-.pos-cart-scroll #posTable thead th {
-    padding-top: 0.85rem;
-    padding-bottom: 0.85rem;
-    font-size: 0.68rem;
-    font-weight: 800;
-}
-.pos-table-empty thead { display: none; }
-.pos-cart-scroll #posTable tbody td { padding-top: 0.8rem; padding-bottom: 0.8rem; }
-#billTabsContainer { margin: 0 !important; padding: 0.75rem 1rem 0 !important; }
-
-.pos-empty-state {
-    display: grid;
-    min-height: min(52vh, 500px);
-    align-content: center;
-    justify-items: center;
-    padding: 2rem;
-}
-.pos-empty-icon {
-    display: grid;
-    width: 76px;
-    height: 76px;
-    place-items: center;
-    margin-bottom: 1rem;
-    border: 1px solid rgba(12,107,88,.12);
-    border-radius: 24px;
-    background: var(--brand-tint);
-    color: var(--brand);
-    font-size: 2rem;
-}
-.pos-empty-kicker {
-    color: var(--brand);
-    font-size: 0.66rem;
-    font-weight: 800;
-    letter-spacing: 0.12em;
-}
-.pos-empty-state h4 { margin-top: 0.35rem; font-size: 1.25rem; }
-.pos-empty-state > p { max-width: 420px; }
-.pos-empty-shortcuts { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.6rem; }
-.pos-empty-shortcuts span {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.3rem;
-    padding: 0.35rem 0.55rem;
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    background: var(--surface);
-    color: var(--muted);
-    font-size: 0.72rem;
-    font-weight: 600;
-}
-
-.pos-checkout-card {
-    border-top: 3px solid var(--brand) !important;
-    box-shadow: 0 12px 30px rgba(22,36,31,.08) !important;
-}
-.pos-checkout-card .card-body { padding: 1.2rem !important; }
-.pos-checkout-card .summary-card {
-    padding: 1.15rem !important;
-    border: 0 !important;
-    background: linear-gradient(145deg, #12372f, #0b5143) !important;
-    color: #fff;
-    box-shadow: 0 10px 22px rgba(8,74,61,.18);
-}
-.pos-checkout-card .summary-card .text-muted { color: rgba(255,255,255,.72) !important; }
-.pos-checkout-card .summary-card #summarySubTotal,
-.pos-checkout-card .summary-card #summaryTax,
-.pos-checkout-card .summary-card #summaryRoundOff { color: #fff !important; }
-.pos-checkout-card .summary-card #summaryTax { color: #8fe3d2 !important; }
-.pos-checkout-card .summary-card hr { border-color: rgba(255,255,255,.2); }
-.pos-checkout-card .summary-card input { min-width: 64px; }
-.pos-discount-row { display: grid; gap: 0.45rem; }
-.pos-discount-heading {
-    color: rgba(255, 255, 255, 0.72);
-    font-size: 0.72rem;
-    font-weight: 600;
-}
-.pos-discount-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; }
-.pos-discount-control { display: grid; min-width: 0; gap: 0.25rem; }
-.pos-discount-control label {
-    color: rgba(255, 255, 255, 0.68);
-    font-size: 0.62rem;
-    font-weight: 700;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-}
-.pos-discount-control input { width: 100%; min-width: 0 !important; }
-.pos-field-label {
-    margin-bottom: 0.3rem;
-    color: var(--muted);
-    font-size: 0.66rem;
-    font-weight: 800;
-    letter-spacing: 0.07em;
-    text-transform: uppercase;
-}
-.pos-field-label span { color: var(--danger); }
 .patient-autocomplete { position: relative; z-index: 20; }
 .patient-suggestions {
     position: absolute;
@@ -707,110 +524,230 @@
     color: var(--muted);
     font-size: 0.78rem;
 }
-.pos-checkout-card .btn-success.btn-lg { min-height: 54px; }
 
-.pos-checkout-dock {
-    position: fixed;
-    z-index: 990;
-    right: 0;
-    bottom: 0;
-    left: var(--sidebar-width, 280px);
-    padding: 0.75rem clamp(1rem, 3vw, 2rem) calc(0.75rem + env(safe-area-inset-bottom, 0px));
-    border-top: 1px solid var(--border);
-    border-radius: 18px 18px 0 0;
-    background: rgba(255, 255, 255, 0.96);
-    box-shadow: 0 -8px 26px rgba(22, 36, 31, 0.1);
-    backdrop-filter: blur(14px);
-}
-.pos-checkout-dock-inner {
-    display: flex;
+/* ══ LAYOUT v3: one-screen billing ══ */
+.pos-workspace {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 360px;
+    gap: 12px;
+    height: calc(100vh - var(--pos-top, 72px) - 10px);
+    height: calc(100dvh - var(--pos-top, 72px) - 10px);
+    min-height: 500px;
     max-width: 1680px;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 1.25rem;
     margin: 0 auto;
+    padding-top: 6px;
 }
-.pos-dock-total {
-    display: flex;
-    min-width: 180px;
-    flex-direction: column;
-    align-items: flex-end;
-    line-height: 1.1;
+.pos-main { display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 0; }
+
+.pos-toolbar { display: flex; align-items: center; gap: 10px; }
+.pos-icon-btn { width: 46px; height: 46px; flex: 0 0 46px; display: grid; place-items: center; border-radius: var(--r-md) !important; }
+.pos-search-shell { flex: 1; min-width: 0; }
+.pos-search-shell > .fa-search { z-index: 1; }
+.pos-search-shell #productSearch { height: 46px; border-radius: var(--r-md) !important; font-weight: 600; }
+.pos-billno { display: flex; flex-direction: column; align-items: flex-end; font-size: .6rem; font-weight: 800; text-transform: uppercase; color: var(--muted); }
+#runningBillNumber { font-size: .85rem; padding: 6px 10px; }
+#counterSaleBanner { margin: 0; padding: 6px 12px; }
+
+.pos-cart-card { flex: 1; min-height: 0; overflow: hidden; }
+#billTabsContainer { gap: 8px; overflow-x: auto; flex: 0 0 auto; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+.pos-cart-scroll { flex: 1; min-height: 0; overflow: auto; }
+.pos-cart-scroll #posTable { min-width: 600px; }
+.pos-cart-scroll #posTable thead th { position: sticky; top: 0; z-index: 2; background: var(--bg); font-size: .66rem; font-weight: 800; padding-block: .6rem; }
+.pos-cart-scroll #posTable tbody td { padding-block: .55rem; }
+.pos-table-empty thead { display: none; }
+.pos-cart-footer { flex: 0 0 auto; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 12px; border-top: 1px solid var(--border); }
+
+.pos-empty-state { display: grid; min-height: 100%; align-content: center; justify-items: center; padding: 1rem; }
+.pos-empty-icon { display: grid; width: 64px; height: 64px; place-items: center; margin-bottom: .75rem; border-radius: 20px; background: var(--brand-tint); color: var(--brand); font-size: 1.7rem; }
+.pos-empty-shortcuts { display: flex; flex-wrap: wrap; justify-content: center; gap: .6rem; }
+.pos-empty-shortcuts span { display: inline-flex; align-items: center; gap: .3rem; padding: .3rem .55rem; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); font-size: .72rem; font-weight: 600; }
+
+/* Right panel */
+.pos-side { display: flex; flex-direction: column; min-height: 0; border-top: 3px solid var(--brand) !important; }
+.pos-patient { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 14px; }
+.pos-patient:has(#patientName[aria-expanded="true"]) { overflow: visible; }
+.pos-patient > .mb-4 { margin-bottom: 0 !important; }
+.pos-side-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.pos-side-head h6 { margin: 0; font-size: .75rem; font-weight: 800; text-transform: uppercase; color: var(--brand); }
+.pos-side-head .btn { font-size: .72rem; padding: 2px 8px; }
+.pos-fields, .pos-discount-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 8px; }
+.pos-field { min-width: 0; }
+.pos-field-wide { grid-column: 1 / -1; }
+.pos-field-label { display: block; margin: 0 0 2px; color: var(--muted); font-size: .62rem; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+.pos-field-label span { color: var(--danger); }
+.pos-label-row { display: flex; justify-content: space-between; align-items: center; }
+.pos-link-btn { border: 0; background: none; padding: 0; color: var(--brand); font-size: .68rem; font-weight: 800; line-height: 1; }
+.pos-side .form-control { height: 34px; padding: 4px 10px; font-size: .85rem; border-radius: var(--r-sm); }
+.patient-autocomplete:has(.is-invalid) + .invalid-feedback { display: block; font-size: .72rem; }
+
+.pos-pay { flex: 0 0 auto; display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; background: var(--bg); border-top: 1px solid var(--border); border-radius: 0 0 var(--r-lg) var(--r-lg); }
+.pos-breakup { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.pos-breakup div { display: flex; flex-direction: column; }
+.pos-breakup span { font-size: .62rem; color: var(--muted); font-weight: 700; text-transform: uppercase; }
+.pos-breakup b { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: .85rem; }
+.pos-modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.pos-modes .payment-btn { font-size: .82rem; font-weight: 700; padding: 6px 4px; }
+.pos-modes .btn-check:checked + .payment-btn { border-color: var(--success) !important; background: var(--success) !important; color: #fff !important; }
+.pos-modes .btn-check:focus-visible + .payment-btn { box-shadow: 0 0 0 3px rgba(5,150,105,.35); }
+.pos-pay-footer { display: flex; flex-direction: column; gap: 8px; }
+.pos-total { display: flex; justify-content: space-between; align-items: center; padding: 6px 12px; border-radius: var(--r-md); background: linear-gradient(145deg, #12372f, #0b5143); color: #fff; }
+.pos-total > span { font-size: .65rem; font-weight: 800; letter-spacing: .1em; }
+.pos-total strong { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 1.7rem; }
+.pos-total #summaryGrandTotal { color: #fff !important; font-size: inherit; }
+.pos-actions { display: flex; gap: 8px; }
+.pos-clear { width: 48px; flex: 0 0 48px; display: grid; place-items: center; border-radius: var(--r-md) !important; }
+.pos-submit { flex: 1; display: flex; justify-content: space-between; align-items: center; min-height: 48px; font-size: .95rem; border-radius: var(--r-md) !important; }
+.pos-submit kbd { background: rgba(255,255,255,.16); border-color: rgba(255,255,255,.35); color: #fff; }
+
+/* Chhoti height wale laptop */
+@media (min-width: 992px) and (max-height: 680px) {
+    .pos-patient { padding-block: 6px; }
+    .pos-side .form-control { height: 30px; }
+    .pos-pay { gap: 6px; padding-block: 6px; }
+    .pos-pay-footer { gap: 6px; }
+    .pos-total strong { font-size: 1.4rem; }
+    .pos-submit { min-height: 40px; }
 }
-.pos-dock-label {
-    color: var(--muted);
-    font-size: 0.65rem;
-    font-weight: 800;
-    letter-spacing: 0.1em;
-}
-.pos-dock-amount {
-    display: inline-flex;
-    align-items: baseline;
-    gap: 0.2rem;
-    color: var(--brand-dk);
-    font-family: 'JetBrains Mono', ui-monospace, monospace;
-    font-size: clamp(1.5rem, 2vw, 2rem);
-    font-weight: 800;
-    font-variant-numeric: tabular-nums;
-}
-.pos-checkout-dock .pos-dock-submit {
-    display: inline-flex;
-    min-width: 250px;
-    min-height: 56px;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-    padding: 0.75rem 1.25rem !important;
-    border-radius: 14px !important;
-    font-size: 0.92rem;
-}
-.pos-dock-shortcut {
-    border-color: rgba(255, 255, 255, 0.35);
-    background: rgba(255, 255, 255, 0.14);
-    color: #fff;
+@media (min-width: 992px) and (max-width: 1199.98px) {
+    .pos-workspace { grid-template-columns: minmax(0, 1fr) 310px; }
+    .pos-billno { display: none; }
 }
 
-@media (max-width: 991.98px) {
-    .pos-main-layout { align-items: stretch; }
-    .pos-checkout-card { position: static; }
-    .pos-cart-scroll { min-height: 360px; }
-    .pos-cart-scroll #posTable { min-width: 760px; }
-}
+.pos-total-label { display: flex; flex-direction: column; align-items: flex-start; }
+.pos-total-label > span { font-size: .62rem; font-weight: 800; letter-spacing: .08em; }
+.pos-more { display: none; }
 
-@media (min-width: 992px) and (max-height: 820px) {
-    .pos-checkout-card { position: static; }
-}
-
-@media (max-width: 768px) {
-    .pos-search-row { top: calc(58px + var(--sat)); }
-    .pos-checkout-dock { left: 0; }
-    #content.active .pos-checkout-dock { left: 0; }
-}
-
-@media (max-width: 575.98px) {
-    .pos-page-header { align-items: flex-start; }
-    .pos-page-title { display: block; }
-    .pos-page-title span { display: block; margin-top: 0.1rem; }
-    .pos-page-subtitle { max-width: 240px; }
-    .pos-page-header #posBackBtn { padding: 0.4rem 0.65rem !important; font-size: 0.72rem; }
-    .pos-search-shell #productSearch { min-height: 54px !important; font-size: 0.9rem !important; }
-    .pos-empty-state { min-height: 340px; padding: 1.25rem; }
-    .pos-empty-icon { width: 60px; height: 60px; border-radius: 18px; font-size: 1.6rem; }
-    .pos-checkout-card .card-body { padding: 0.9rem !important; }
-    .pos-workspace { padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px)) !important; }
-    .pos-checkout-dock { padding: 0.55rem 0.75rem calc(0.55rem + env(safe-area-inset-bottom, 0px)); }
-    .pos-checkout-dock-inner { gap: 0.6rem; }
-    .pos-dock-total { min-width: 0; align-items: flex-start; }
-    .pos-dock-label { font-size: 0.56rem; }
-    .pos-dock-amount { font-size: 1.3rem; }
-    .pos-checkout-dock .pos-dock-submit {
-        min-width: 0;
-        min-height: 48px;
-        flex: 1;
-        gap: 0.4rem;
-        padding: 0.6rem 0.75rem !important;
-        font-size: 0.76rem;
-        white-space: nowrap;
+/* Cart patla ho (tablet / mobile) to har medicine ek card */
+.pos-cart-card { container-type: inline-size; }
+@container (max-width: 640px) {
+    .pos-cart-scroll #posTable { display: block; min-width: 0; }
+    #posTable thead { display: none; }
+    #posTable tbody { display: block; }
+    #posTable tbody tr.cart-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto minmax(72px, auto);
+        grid-template-areas: "name name del" "batch tax tax" "price qty total";
+        align-items: center;
+        gap: 4px 8px;
+        padding: 8px 10px;
+        border-bottom: 1px solid var(--border);
     }
-    .pos-dock-shortcut { display: none; }
+    #posTable tbody tr.cart-row > td { display: block; padding: 0 !important; border: 0 !important; background: transparent; box-shadow: none; }
+    .cart-row > td:nth-child(1) { grid-area: name; }
+    .cart-row > td:nth-child(2) { grid-area: batch; }
+    .cart-row > td:nth-child(3) { grid-area: price; }
+    .cart-row > td:nth-child(4) { grid-area: qty; }
+    .cart-row > td:nth-child(5) { grid-area: tax; text-align: right; }
+    .cart-row > td:nth-child(6) { grid-area: total; text-align: right; font-size: 1rem; }
+    .cart-row > td:nth-child(7) { grid-area: del; justify-self: end; }
+    .cart-row .qty-input { height: 40px; font-size: 1rem; }
+    .cart-row td:nth-child(7) .btn { min-width: 40px; min-height: 40px; }
+}
+
+/* Tablet portrait + mobile */
+@media (max-width: 991.98px) {
+    .pos-workspace { display: flex; flex-direction: column; height: auto; min-height: 0; padding-bottom: 150px; }
+    .pos-workspace.pos-pay-open { padding-bottom: 340px; }
+    .pos-main { display: contents; }
+    .pos-toolbar { position: sticky; top: 72px; z-index: 997; background: var(--bg); padding-block: 6px; }
+    .pos-cart-card { flex: none; }
+    .pos-cart-scroll { flex: none; min-height: 220px; overflow-x: auto; overflow-y: visible; }
+    .pos-empty-state { min-height: 220px; }
+    .pos-patient { flex: none; overflow: visible; }
+
+    .pos-pay { position: fixed; z-index: 990; left: var(--sidebar-width, 280px); right: 0; bottom: 0; max-height: 75dvh; overflow-y: auto; border-radius: 16px 16px 0 0; background: var(--surface); box-shadow: 0 -8px 24px rgba(22,36,31,.14); padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)); }
+    .pos-pay .pos-breakup, .pos-pay .pos-discount-fields, .pos-pay .pos-clear { display: none; }
+    .pos-pay-open .pos-breakup, .pos-pay-open .pos-discount-fields, .pos-pay-open .pos-clear { display: grid; }
+    .pos-pay-footer { flex-direction: row; align-items: stretch; }
+    .pos-total { flex: 1; min-width: 0; gap: 8px; }
+    .pos-total strong { font-size: 1.35rem; }
+    .pos-actions { flex: 0 1 46%; }
+    .pos-more { display: block; border: 0; background: none; padding: 4px 0; color: #8fe3d2; font-size: .75rem; font-weight: 800; white-space: nowrap; }
+    .pos-submit { justify-content: center; gap: 8px; white-space: nowrap; padding-inline: 10px !important; }
+    .pos-submit kbd { display: none; }
+
+    /* Touch ke liye bade field; 16px se iPhone zoom nahi karta */
+    .pos-side .form-control { height: 42px; font-size: 16px; }
+    .pos-modes .payment-btn { min-height: 40px; }
+    .pos-side-head .btn { min-height: 34px; }
+}
+@media (max-width: 768px) {
+    .pos-pay { left: 0; }
+    .pos-toolbar { top: calc(58px + var(--sat, 0px)); }
+}
+@media (max-width: 575.98px) {
+    .pos-billno span:first-child { display: none; }
+    #runningBillNumber { font-size: .7rem; padding: 5px 6px; }
+    .pos-cart-footer .btn { font-size: .75rem; }
+    .pos-total { padding-inline: 8px; }
+    .pos-total strong { font-size: 1.15rem; }
+    .pos-actions { flex-basis: 40%; }
+    .pos-pay-open .pos-pay-footer { flex-direction: column; }
+    .pos-pay-open .pos-actions { flex-basis: auto; }
+    .pos-submit { font-size: .8rem; }
+    .pos-submit i { display: none; }
+}
+
+/* ══ Polish v3.2 ══ */
+body { background: #eef2f0; }
+.pos-toolbar .pos-search-shell #productSearch { border: 1.5px solid transparent !important; background: #fff !important; box-shadow: 0 4px 16px rgba(22,36,31,.08) !important; }
+.pos-toolbar .pos-search-shell #productSearch:focus { border-color: var(--brand) !important; box-shadow: 0 0 0 4px rgba(12,107,88,.14) !important; }
+.pos-icon-btn { background: #fff; border-color: var(--border) !important; }
+.pos-cart-card, .pos-side { border: 0 !important; border-radius: 18px !important; box-shadow: 0 6px 24px rgba(22,36,31,.08) !important; }
+.pos-side { border-top: 0 !important; }
+
+/* Bill tabs: pill style */
+#billTabsContainer .btn { border-radius: 999px !important; font-size: .78rem; font-weight: 700; padding: 5px 14px; }
+#billTabsContainer .btn-outline-secondary { border-color: var(--border); background: #fff; color: var(--muted); }
+#billTabsContainer .btn-success { background: transparent !important; border: 1.5px dashed var(--brand) !important; color: var(--brand) !important; }
+
+/* Medicine list: serial number + halki pattiyan */
+#posTable tbody { counter-reset: item; }
+#posTable tbody tr.cart-row { counter-increment: item; }
+.cart-row > td:first-child > div:first-child::before { content: counter(item); display: inline-grid; place-items: center; min-width: 20px; height: 20px; margin-right: 8px; border-radius: 6px; background: var(--brand-tint); color: var(--brand-dk); font-size: .68rem; font-weight: 800; }
+#posTable tbody tr.cart-row:nth-child(even) > td { background: #fafcfb; }
+#posTable tbody tr.cart-row:focus-within { background: var(--brand-tint) !important; border-left-color: var(--brand); }
+.cart-row .badge.bg-light { border: 1px solid var(--border); }
+
+/* Qty stepper */
+.pos-qty-cell { white-space: nowrap; }
+.cart-row .pos-qty-cell .qty-input { display: inline-block; vertical-align: middle; width: 46px !important; height: 32px; padding: 0; border-radius: 0; border-width: 1px 0 !important; background: #fff !important; -moz-appearance: textfield; appearance: textfield; }
+.cart-row .qty-input::-webkit-inner-spin-button, .cart-row .qty-input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.pos-step { display: inline-block; vertical-align: middle; width: 30px; height: 32px; padding: 0; border: 1px solid #dee2e6; background: var(--bg); color: var(--brand-dk); font-size: 1.05rem; font-weight: 800; line-height: 1; touch-action: manipulation; }
+.pos-step:first-child { border-radius: 9px 0 0 9px; }
+.pos-step:last-child { border-radius: 0 9px 9px 0; }
+.pos-step:hover { background: var(--brand-tint); }
+
+/* Right panel */
+.pos-side .form-control { background: #fff !important; }
+.pos-side .form-control:focus { border-color: var(--brand) !important; }
+.pos-pay { background: #f4f8f6; }
+.pos-quick-disc { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.pos-quick-disc button { padding: 3px 0; border: 1px solid var(--border); border-radius: 999px; background: #fff; color: var(--muted); font-size: .72rem; font-weight: 700; }
+.pos-quick-disc button.on { border-color: var(--brand); background: var(--brand-tint); color: var(--brand-dk); }
+.pos-modes { padding: 3px; gap: 3px; border-radius: 12px; background: #e3ebe7; }
+.pos-modes .payment-btn { border: 0 !important; border-radius: 9px !important; background: transparent !important; }
+.pos-total { padding: 8px 14px; border-radius: 14px; }
+.pos-total small { color: rgba(255,255,255,.7); font-size: .68rem; }
+.pos-submit { border-radius: 14px !important; }
+
+@media (min-width: 992px) and (max-height: 680px) {
+    .pos-quick-disc button { padding: 1px 0; }
+    .pos-total small { display: none; }
+}
+@media (max-width: 991.98px) {
+    .pos-pay { background: #fff; }
+    .pos-pay .pos-quick-disc { display: none; }
+    .pos-pay-open .pos-quick-disc { display: grid; }
+    .pos-quick-disc button { min-height: 36px; }
+    .pos-total small { display: none; }
+    .cart-row .pos-qty-cell .qty-input { height: 40px; }
+    .pos-step { width: 38px; height: 40px; }
+}
+@media (max-width: 380px) {
+    .cart-row .pos-qty-cell .qty-input { width: 36px !important; }
+    .pos-step { width: 32px; }
+}
+@container (max-width: 640px) {
+    #posTable tbody tr.cart-row > td { background: transparent !important; box-shadow: none; }
 }
