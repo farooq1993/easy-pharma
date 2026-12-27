@@ -44,9 +44,30 @@
 }
 
 /* Highlight selected product */
-.search-item.selected {
+.search-item.selected,
+.search-item.selected-item {
     background: #dbeafe;
-    border-left-color: #2563eb;
+    border-left: 4px solid #2563eb;
+}
+
+.ep-input.is-invalid,
+.form-select.is-invalid {
+    border-color: #dc2626 !important;
+    background-color: #fef2f2 !important;
+    box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.12) !important;
+}
+
+.ep-entry-locked {
+    background-color: #f8fafc !important;
+    color: #94a3b8 !important;
+    cursor: not-allowed !important;
+}
+
+.expiry-hint-text {
+    font-size: 0.65rem;
+    margin-top: 3px;
+    font-weight: 600;
+    line-height: 1.25;
 }
 
 /* Enhanced Quick Select Dropdown */

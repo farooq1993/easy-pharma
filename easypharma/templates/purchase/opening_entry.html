@@ -6,7 +6,7 @@
 
 {% block content %}
 <link rel="stylesheet" href="{% static 'css/customecss/purchase_entry.css' %}">
-<link rel="stylesheet" href="{% static 'css/customecss/openingStock.css' %}?v=2.2.2">
+<link rel="stylesheet" href="{% static 'css/customecss/openingStock.css' %}?v=2.3.0">
 
 <div class="container-fluid py-3 px-4">
     <!-- Breadcrumb -->
@@ -103,14 +103,41 @@
                     </div>
 
                     <div class="entry-fields-caption"><i class="fas fa-layer-group me-1"></i> Batch details &amp; unit-wise pricing</div>
-                    <div class="opening-item-grid opening-entry-fields mt-2 mb-3">
+                    <div class="opening-item-grid opening-entry-fields{% if general_setup.expiry_date_format == 'dropdown' %} has-expiry-dropdown{% endif %} mt-2 mb-3">
                         <div>
                             <label class="ep-label">Batch No.</label>
                             <input type="text" id="newBatch" class="ep-input" placeholder="B2401" autocomplete="off" style="text-transform:uppercase;">
                         </div>
                         <div>
-                            <label class="ep-label">Expiry <span class="text-danger">*</span></label>
-                            <input type="text" id="newExpiry" class="ep-input" placeholder="MM-YYYY" autocomplete="off">
+                            <label class="ep-label">Expiry <span id="expiryRequiredMark" class="text-danger">*</span></label>
+                            <div class="expiry-split-wrap" id="expiryWrapper">
+                                {% if general_setup.expiry_date_format == 'dropdown' %}
+                                <div class="d-flex gap-1 w-100">
+                                    <select id="newExpiryMonth" class="form-select ep-input py-1 px-1" style="min-width: 64px;">
+                                        <option value="">Month</option>
+                                        <option value="01">01 - Jan</option>
+                                        <option value="02">02 - Feb</option>
+                                        <option value="03">03 - Mar</option>
+                                        <option value="04">04 - Apr</option>
+                                        <option value="05">05 - May</option>
+                                        <option value="06">06 - Jun</option>
+                                        <option value="07">07 - Jul</option>
+                                        <option value="08">08 - Aug</option>
+                                        <option value="09">09 - Sep</option>
+                                        <option value="10">10 - Oct</option>
+                                        <option value="11">11 - Nov</option>
+                                        <option value="12">12 - Dec</option>
+                                    </select>
+                                    <select id="newExpiryYear" class="form-select ep-input py-1 px-1" style="min-width: 64px;">
+                                        <option value="">Year</option>
+                                    </select>
+                                </div>
+                                {% else %}
+                                <input type="text" id="newExpiryInput" class="ep-input" placeholder="MM-YY (01-27)" maxlength="10" autocomplete="off" inputmode="numeric">
+                                {% endif %}
+                            </div>
+                            <input type="hidden" id="newExpiry">
+                            <div id="expiryHint" class="expiry-hint-text small text-muted mt-1" style="display:none;"></div>
                         </div>
                         <div class="unit-input-highlight">
                             <label class="ep-label">Qty (Units) <span class="text-danger">*</span></label>
@@ -208,6 +235,10 @@
 
 <script>
     window.openingStockSaveUrl = "{% url 'opening_stock_entry' %}";
+    window.EP_CONFIG = {
+        csrfToken: '{{ csrf_token }}',
+        expiryFormat: '{{ general_setup.expiry_date_format|default:"text" }}'
+    };
 
     // Auto-collapse sidebar on Opening Stock Entry for more working space
     document.addEventListener('DOMContentLoaded', function() {
@@ -234,7 +265,7 @@
         }
     });
 </script>
-<script src="{% static 'js/purchase/openingStock.js' %}?v=2.2.4"></script>
+<script src="{% static 'js/purchase/openingStock.js' %}?v=2.3.0"></script>
 
 
 <style>
@@ -274,7 +305,8 @@
 .entry-fields-caption { color:#475569; font-size:.75rem; font-weight:800; margin-bottom:7px; }
 .entry-fields-caption i { color:#0d9488; }
 .opening-entry-fields { display:grid; grid-template-columns:1fr 1fr 1fr 1.1fr 1.15fr .7fr auto auto; gap:9px; align-items:end; }
-.opening-entry-fields > div { min-width:0; }
+.opening-entry-fields.has-expiry-dropdown { grid-template-columns:1fr minmax(145px,1.4fr) 1fr 1.1fr 1.15fr .7fr auto auto; }
+.opening-entry-fields > div { min-width:0; position:relative; }
 .opening-entry-fields .ep-input { width:100%; min-width:0; padding:8px 9px; font-size:.82rem; }
 .unit-input-highlight { padding:7px; border-radius:12px; background:#f0fdf7; border:1px solid #d1fae5; }
 .unit-input-highlight .ep-input { border-color:#6ed3a5 !important; background:#fff !important; font-weight:750; }

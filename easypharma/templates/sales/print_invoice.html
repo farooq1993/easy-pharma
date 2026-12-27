@@ -1,87 +1,89 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Easy Pharma - Invoice Print</title>
 <style>
-body{
-    margin:0;
-    padding:0;
-}
-pre{
-    font-family:"Courier New", monospace;
-    font-size:12px; 
-    font-weight:normal;
-    line-height:1.15;
-    margin:0;
-    padding: 5mm 0 0 3mm;
-    white-space:pre;
-}
+    * { box-sizing: border-box; }
 
-/* Right align totals */
-.totals {
-    text-align: right;
-    padding-right: 3mm;
-    margin-top: 5px;
-}
-
-/* Signature Section - Right Aligned */
-.signature-section {
-    margin-top: 20px;
-    padding-right: 3mm;
-    text-align: right;
-    font-family: "Courier New", monospace;
-    font-size: 12px;
-}
-.signature-line {
-    border-top: 1px solid #000;
-    width: 220px;
-    margin: 8px 0 5px auto;
-    display: block;
-}
-
-.jurisdiction {
-    margin-top: 12px;
-    padding-left: 3mm;
-    font-family: "Courier New", monospace;
-    font-size: 11px;
-    font-style: italic;
-}
-
-@media print{
-    .action-bar{
-        display:none !important;
+    html, body {
+        margin: 0;
+        padding: 0;
+        width: 4in;
+        background: #fff;
+        color: #000;
     }
-    @page{
-        size: 6in 4in landscape;
-        margin: 0 0 0 3mm;
+
+    pre {
+        display: block;
+        width: 100%;
+        margin: 0;
+        padding: 1mm 0;
+        white-space: pre;
+        overflow: visible;
+        font-family: "Courier New", Courier, monospace;
+        font-size: 12px;
+        font-weight: 700;
+        line-height: 1.35;
+        letter-spacing: 0;
+        color: #000;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
     }
-    pre{
-        font-size:12px;
-        padding: 5mm 0 0 3mm;
+
+    .action-bar {
+        padding: 8px;
+        text-align: center;
     }
-}
+
+    .action-bar button {
+        padding: 7px 18px;
+        font-size: 14px;
+        cursor: pointer;
+    }
+
+    @media print {
+        .action-bar { display: none !important; }
+
+        /* 4-inch width x 8-inch paper length: portrait. */
+        @page {
+            size: 4in 8in;
+            margin: 2mm;
+        }
+
+        html, body {
+            width: 4in !important;
+            min-width: 4in !important;
+            max-width: 4in !important;
+            margin: 0 !important;
+            padding: 0 !important;
+        }
+
+        pre {
+            width: 100% !important;
+            margin: 0 !important;
+            padding: 1mm 0 !important;
+            font-size: 12px !important;
+            font-weight: 700 !important;
+            line-height: 1.35 !important;
+            white-space: pre !important;
+            transform: none !important;
+        }
+    }
 </style>
 </head>
 <body>
-<div class="action-bar">
-    <button onclick="window.print()">Print</button>
-</div>
-<h2></h2>
-<pre>{{ bill_text }}</pre>
+    <div class="action-bar">
+        <button type="button" onclick="window.print()">Print</button>
+    </div>
 
-<!-- Right aligned totals (if needed separately) -->
-<div class="totals">
-    <!-- You can also put total lines here if not already in bill_text -->
-</div>
+    <pre>{{ bill_text }}</pre>
 
-
-<script>
-    window.addEventListener('load', () => {
-        window.print();
-        setTimeout(() => {
-            window.close();
-        }, 500);
-    });
-</script>
+    <script>
+        window.addEventListener("load", function () {
+            window.print();
+        });
+    </script>
 </body>
 </html>

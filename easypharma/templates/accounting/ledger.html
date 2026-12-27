@@ -106,7 +106,7 @@
                 <i class="fas fa-file-excel"></i> Export Excel/CSV
             </button>
             {% endif %}
-            <button type="button" class="btn btn-warning btn-sm px-3 d-flex align-items-center gap-2 shadow-sm text-dark fw-bold" data-bs-toggle="modal" data-bs-target="#addJvModal" style="border-radius: 10px; background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%); border: none; color: #fff !important;">
+            <button type="button" id="openAddJvBtn" class="btn btn-warning btn-sm px-3 d-flex align-items-center gap-2 shadow-sm text-dark fw-bold" data-bs-toggle="modal" data-bs-target="#addJvModal" style="border-radius: 10px; background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%); border: none; color: #fff !important;">
                 <i class="fas fa-plus-circle"></i> + Add JV Entry
             </button>
         </div>
@@ -290,6 +290,7 @@
                         <th class="text-end text-success" style="width: 140px;">Credit (- Received)</th>
                         {% endif %}
                         <th class="text-end pe-3" style="width: 150px;">Balance (₹)</th>
+                        <th class="text-center no-print" style="width: 105px;">Action</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -346,10 +347,41 @@
                                 ₹{{ entry.balance|floatformat:2 }}
                             </span>
                         </td>
+                        <td class="text-center no-print">
+                            {% if entry.transaction_type == 'JV' and entry.id %}
+                            <button type="button"
+                                    class="btn btn-sm btn-outline-warning text-dark fw-semibold btn-edit-jv"
+                                    data-jv-id="{{ entry.id }}"
+                                    data-date="{{ entry.date_iso }}"
+                                    data-entry-type="{% if entry.debit > 0 %}Debit{% else %}Credit{% endif %}"
+                                    data-amount="{% if entry.debit > 0 %}{{ entry.debit }}{% else %}{{ entry.credit }}{% endif %}"
+                                    data-ref="{{ entry.reference_number|default_if_none:'' }}"
+                                    data-remarks="{{ entry.remarks|default_if_none:'' }}"
+                                    title="Edit JV Entry">
+                                <i class="fas fa-edit me-1"></i>Edit
+                            </button>
+                            {% elif entry.transaction_type == 'Payment' and entry.payment_id %}
+                            <button type="button"
+                                    class="btn btn-sm btn-outline-primary fw-semibold btn-edit-payment"
+                                    data-account-type="{{ account_type }}"
+                                    data-payment-id="{{ entry.payment_id }}"
+                                    title="Edit Payment">
+                                <i class="fas fa-edit me-1"></i>Edit
+                            </button>
+                            {% elif entry.edit_url %}
+                            <a href="{{ entry.edit_url }}"
+                               class="btn btn-sm btn-outline-secondary fw-semibold"
+                               title="Edit {{ entry.transaction_type }}">
+                                <i class="fas fa-edit me-1"></i>Edit
+                            </a>
+                            {% else %}
+                            <span class="text-muted">—</span>
+                            {% endif %}
+                        </td>
                     </tr>
                     {% empty %}
                     <tr>
-                        <td colspan="7" class="text-center py-5 text-muted">
+                        <td colspan="8" class="text-center py-5 text-muted">
                             <i class="fas fa-folder-open fa-3x mb-3 text-secondary opacity-50"></i>
                             <h6>No transactions found</h6>
                             <p class="small text-muted mb-0">No entries recorded for this party in the selected date range.</p>
@@ -368,6 +400,7 @@
                         <th class="text-end text-success fw-bold">₹{{ total_credit|default:0.00|floatformat:2 }}</th>
                         {% endif %}
                         <th class="text-end pe-3 fw-bold fs-6">₹{{ closing_balance|floatformat:2 }}</th>
+                        <th class="no-print"></th>
                     </tr>
                 </tfoot>
             </table>
@@ -403,22 +436,25 @@
     </div>
     {% endif %}
 
-    <!-- Add JV Modal -->
+    <!-- Add / Edit JV Modal -->
     <div class="modal fade" id="addJvModal" tabindex="-1" aria-labelledby="addJvModalLabel" aria-hidden="true">
         <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content border-0 shadow-lg" style="border-radius: 16px; overflow: hidden;">
                 <form id="jvForm" method="POST" action="{% url 'supplier_ledger' %}">
                     {% csrf_token %}
+                    <input type="hidden" id="jvIdHidden" name="jv_id" value="">
+                    <input type="hidden" name="start_date" value="{{ start_date|default:'' }}">
+                    <input type="hidden" name="end_date" value="{{ end_date|default:'' }}">
                     <div class="modal-header text-dark border-0 py-3" style="background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%); color: #fff !important;">
                         <h5 class="modal-title fw-bold" id="addJvModalLabel">
-                            <i class="fas fa-plus-circle me-2"></i> Add Journal Voucher (JV) Entry
+                            <i class="fas fa-plus-circle me-2" id="jvModalIcon"></i><span id="jvModalTitleText">Add Journal Voucher (JV) Entry</span>
                         </h5>
                         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                     </div>
                     <div class="modal-body p-4 bg-light">
                         <div class="mb-3">
                             <label for="jvAccountSearch" class="form-label small fw-bold text-dark">Select Account <span class="text-danger">*</span></label>
-                            <input type="text" id="jvAccountSearch" list="jvAccountsList" class="form-control form-control-sm" placeholder="Type to search party name..." autocomplete="off" required style="border-radius: 8px;">
+                            <input type="text" id="jvAccountSearch" list="jvAccountsList" class="form-control form-control-sm no-uppercase" placeholder="Type to search party name..." autocomplete="off" required style="border-radius: 8px;">
                             <input type="hidden" id="jvAccountIdHidden" name="account_id">
                             
                             <datalist id="jvAccountsList">
@@ -455,20 +491,136 @@
                             </div>
                             <div class="col-6">
                                 <label for="jvRef" class="form-label small fw-bold text-dark">Reference Number</label>
-                                <input type="text" id="jvRef" name="reference_number" class="form-control form-control-sm" placeholder="e.g. JV-101 / Note #" style="border-radius: 8px;">
+                                <input type="text" id="jvRef" name="reference_number" class="form-control form-control-sm no-uppercase" placeholder="e.g. JV-101 / Note #" style="border-radius: 8px;">
                             </div>
                         </div>
 
                         <div class="mb-2">
                             <label for="jvRemarks" class="form-label small fw-bold text-dark">Remarks / Reason <span class="text-danger">*</span></label>
-                            <textarea id="jvRemarks" name="remarks" class="form-control form-control-sm" rows="3" placeholder="Describe reason for adjustment / discount / correction..." required style="border-radius: 8px;"></textarea>
+                            <textarea id="jvRemarks" name="remarks" class="form-control form-control-sm no-uppercase" rows="3" placeholder="Describe reason for adjustment / discount / correction..." required style="border-radius: 8px;"></textarea>
                         </div>
                     </div>
                     <div class="modal-footer border-0 bg-white py-3">
                         <button type="button" class="btn btn-secondary btn-sm px-4" data-bs-dismiss="modal" style="border-radius: 8px;">Cancel</button>
-                        <button type="submit" class="btn btn-warning btn-sm px-4 fw-bold text-white shadow-sm" style="border-radius: 8px; background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%); border: none;">Save JV Entry</button>
+                        <button type="submit" id="jvSubmitBtn" class="btn btn-warning btn-sm px-4 fw-bold text-white shadow-sm" style="border-radius: 8px; background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%); border: none;">Save JV Entry</button>
                     </div>
                 </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Edit Payment Modal -->
+    <div class="modal fade" id="editPaymentModal" tabindex="-1" data-bs-backdrop="static" aria-labelledby="editPaymentModalLabel" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-centered">
+            <div class="modal-content border-0 shadow-lg" style="border-radius: 16px; overflow: hidden;">
+                <div class="modal-header text-white border-0 py-3" style="background: linear-gradient(135deg, #5C3D99 0%, #432b73 100%);">
+                    <h5 class="modal-title fw-bold" id="editPaymentModalLabel">
+                        <i class="fas fa-edit me-2"></i>Edit Payment Entry
+                    </h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body p-4 bg-light">
+                    <div id="editPayError" class="alert alert-danger py-2 d-none mb-3 small"></div>
+
+                    <input type="hidden" id="editPayId">
+                    <input type="hidden" id="editPayAccountType">
+                    <input type="hidden" id="editPayPartyId">
+                    <input type="hidden" id="editPaySaveUrl">
+
+                    <div class="d-flex align-items-center justify-content-between mb-3 p-2 bg-white border rounded-3">
+                        <span class="small text-muted fw-semibold">Party:</span>
+                        <span class="fw-bold text-dark" id="editPayPartyName">—</span>
+                    </div>
+
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-4">
+                            <label for="editPayDate" class="form-label small fw-bold text-dark">Payment Date <span class="text-danger">*</span></label>
+                            <input type="date" id="editPayDate" class="form-control form-control-sm" required>
+                        </div>
+                        <div class="col-md-4">
+                            <label for="editPayMode" class="form-label small fw-bold text-dark">Payment Mode <span class="text-danger">*</span></label>
+                            <select id="editPayMode" class="form-select form-select-sm" required></select>
+                        </div>
+                        <div class="col-md-4">
+                            <label for="editPayAmount" class="form-label small fw-bold text-dark">Amount (₹) <span class="text-danger">*</span></label>
+                            <input type="number" step="0.01" min="0.01" id="editPayAmount" class="form-control form-control-sm text-end fw-bold text-success" required>
+                        </div>
+                    </div>
+
+                    <!-- Supplier Cheque fields -->
+                    <div id="editPayChequeFields" class="row g-3 mb-3 p-3 border rounded bg-white d-none">
+                        <div class="col-md-4">
+                            <label for="editPayChequeNumber" class="form-label small fw-bold text-dark">Cheque Number <span class="text-danger">*</span></label>
+                            <input type="text" id="editPayChequeNumber" class="form-control form-control-sm no-uppercase">
+                        </div>
+                        <div class="col-md-4">
+                            <label for="editPayChequeBank" class="form-label small fw-bold text-dark">Bank Name</label>
+                            <input type="text" id="editPayChequeBank" class="form-control form-control-sm no-uppercase">
+                        </div>
+                        <div class="col-md-4">
+                            <label for="editPayChequeDate" class="form-label small fw-bold text-dark">Cheque Date</label>
+                            <input type="date" id="editPayChequeDate" class="form-control form-control-sm">
+                        </div>
+                    </div>
+
+                    <!-- Supplier Bank fields -->
+                    <div id="editPayBankFields" class="row g-3 mb-3 p-3 border rounded bg-white d-none">
+                        <div class="col-md-6">
+                            <label for="editPayBankTxnId" class="form-label small fw-bold text-dark">UPI ID / UTR / Txn ID <span class="text-danger">*</span></label>
+                            <input type="text" id="editPayBankTxnId" class="form-control form-control-sm no-uppercase">
+                        </div>
+                        <div class="col-md-6">
+                            <label for="editPayBankName" class="form-label small fw-bold text-dark">Bank Name</label>
+                            <input type="text" id="editPayBankName" class="form-control form-control-sm no-uppercase">
+                        </div>
+                    </div>
+
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-5" id="editPayRefWrap">
+                            <label for="editPayReference" class="form-label small fw-bold text-dark">Reference Number</label>
+                            <input type="text" id="editPayReference" class="form-control form-control-sm no-uppercase" placeholder="Optional Ref / UTR / Receipt #">
+                        </div>
+                        <div class="col-md-7" id="editPayRemarksWrap">
+                            <label for="editPayRemarks" class="form-label small fw-bold text-dark">Remarks</label>
+                            <input type="text" id="editPayRemarks" class="form-control form-control-sm no-uppercase" placeholder="Payment remarks...">
+                        </div>
+                    </div>
+
+                    <!-- Adjusted Credit Bills -->
+                    <div id="editPayBillsContainer" class="d-none mt-3">
+                        <h6 class="small fw-bold text-primary border-bottom pb-2 mb-2">
+                            <i class="fas fa-file-invoice-dollar me-1"></i> Adjust Against Credit Bills
+                        </h6>
+                        <div class="table-responsive" style="max-height: 240px; overflow-y: auto;">
+                            <table class="table table-sm table-bordered bg-white mb-0 align-middle">
+                                <thead class="table-light">
+                                    <tr>
+                                        <th>Invoice #</th>
+                                        <th>Date</th>
+                                        <th class="text-end">Bill Amount</th>
+                                        <th class="text-end">Available Balance</th>
+                                        <th class="text-end" style="width: 170px;">Allocate</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="editPayBillsBody"></tbody>
+                                <tfoot class="table-light">
+                                    <tr>
+                                        <th colspan="4" class="text-end small">Total Allocated:</th>
+                                        <th class="text-end small text-primary" id="editPayTotalAllocated">0.00</th>
+                                    </tr>
+                                    <tr>
+                                        <th colspan="4" class="text-end small">Unallocated Advance:</th>
+                                        <th class="text-end small text-success" id="editPayUnallocated">0.00</th>
+                                    </tr>
+                                </tfoot>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer border-0 bg-white py-3">
+                    <button type="button" class="btn btn-secondary btn-sm px-4" data-bs-dismiss="modal" style="border-radius: 8px;">Cancel</button>
+                    <button type="button" id="saveEditPaymentBtn" class="btn btn-primary btn-sm px-4 fw-bold" style="border-radius: 8px; background: linear-gradient(135deg, #5C3D99 0%, #432b73 100%); border: none;">Update Payment</button>
+                </div>
             </div>
         </div>
     </div>
@@ -523,18 +675,31 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     });
 
-    // ── JV Form Script ──
+    // ── JV Form Add & Edit Script ──
+    const jvModalEl = document.getElementById('addJvModal');
+    const jvIdHidden = document.getElementById('jvIdHidden');
     const jvSearchInput = document.getElementById('jvAccountSearch');
     const jvHiddenInput = document.getElementById('jvAccountIdHidden');
     const jvDatalist = document.getElementById('jvAccountsList');
     const jvForm = document.getElementById('jvForm');
+    const jvDateInput = document.getElementById('jvDate');
+    const jvEntryTypeSelect = document.getElementById('jvEntryType');
+    const jvAmountInput = document.getElementById('jvAmount');
+    const jvRefInput = document.getElementById('jvRef');
+    const jvRemarksInput = document.getElementById('jvRemarks');
+    const jvModalTitleText = document.getElementById('jvModalTitleText');
+    const jvModalIcon = document.getElementById('jvModalIcon');
+    const jvSubmitBtn = document.getElementById('jvSubmitBtn');
+    const defaultJvDate = jvDateInput ? jvDateInput.value : '';
+    const activeAccountId = "{{ account_id|default:''|escapejs }}";
+    const activeAccountLabel = {% if selected_account %}{% if account_type == 'customer' %}"[Customer] {{ selected_account.name|escapejs }}{% if selected_account.phone %} - {{ selected_account.phone|escapejs }}{% endif %}"{% else %}"[Supplier] {{ selected_account.name|escapejs }}"{% endif %}{% else %}""{% endif %};
 
-    jvSearchInput.addEventListener('input', function() {
-        const val = this.value;
+    function syncJvAccountFromInput() {
+        const val = jvSearchInput.value.trim().toLowerCase();
         const options = jvDatalist.options;
         let found = false;
         for (let i = 0; i < options.length; i++) {
-            if (options[i].value === val) {
+            if (options[i].value.trim().toLowerCase() === val) {
                 jvHiddenInput.value = options[i].dataset.id;
                 found = true;
                 break;
@@ -543,15 +708,385 @@ document.addEventListener('DOMContentLoaded', function() {
         if (!found) {
             jvHiddenInput.value = '';
         }
-    });
+    }
+
+    function resetJvModalToAdd() {
+        jvIdHidden.value = '';
+        jvSearchInput.readOnly = false;
+        jvSearchInput.value = activeAccountLabel || '';
+        jvHiddenInput.value = activeAccountId || '';
+        jvDateInput.value = defaultJvDate;
+        jvEntryTypeSelect.value = 'Debit';
+        jvAmountInput.value = '';
+        jvRefInput.value = '';
+        jvRemarksInput.value = '';
+        jvModalTitleText.textContent = 'Add Journal Voucher (JV) Entry';
+        if (jvModalIcon) jvModalIcon.className = 'fas fa-plus-circle me-2';
+        jvSubmitBtn.textContent = 'Save JV Entry';
+    }
+
+    const openAddJvBtn = document.getElementById('openAddJvBtn');
+    if (openAddJvBtn) {
+        openAddJvBtn.addEventListener('click', resetJvModalToAdd);
+    }
+
+    if (jvModalEl) {
+        jvModalEl.addEventListener('hidden.bs.modal', resetJvModalToAdd);
+    }
+
+    jvSearchInput.addEventListener('input', syncJvAccountFromInput);
+    jvSearchInput.addEventListener('change', syncJvAccountFromInput);
 
     jvForm.addEventListener('submit', function(e) {
+        if (!jvSearchInput.readOnly) {
+            syncJvAccountFromInput();
+        }
         if (!jvHiddenInput.value) {
             e.preventDefault();
             alert('Please select a valid Account name from the suggestions.');
             jvSearchInput.focus();
         }
     });
+
+    // ── Payment Edit Modal Script ──
+    const editPayModalEl = document.getElementById('editPaymentModal');
+    const editPayError = document.getElementById('editPayError');
+    const editPayMode = document.getElementById('editPayMode');
+    const editPayAmount = document.getElementById('editPayAmount');
+    const editPayChequeFields = document.getElementById('editPayChequeFields');
+    const editPayBankFields = document.getElementById('editPayBankFields');
+    const editPayRefWrap = document.getElementById('editPayRefWrap');
+    const editPayRemarksWrap = document.getElementById('editPayRemarksWrap');
+    const editPayBillsContainer = document.getElementById('editPayBillsContainer');
+    const editPayBillsBody = document.getElementById('editPayBillsBody');
+    let editPayCurrentBills = [];
+
+    function escapeHtmlLedger(str) {
+        return String(str ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function populateEditPayModes(accountType, currentMode) {
+        const modes = accountType === 'supplier'
+            ? [
+                { val: 'Cash', label: 'Cash' },
+                { val: 'Bank', label: 'Bank Transfer (UPI/NEFT)' },
+                { val: 'Cheque', label: 'Cheque' }
+              ]
+            : [
+                { val: 'Cash', label: 'Cash' },
+                { val: 'UPI', label: 'UPI' },
+                { val: 'Card', label: 'Card' },
+                { val: 'Bank', label: 'Bank Transfer' }
+              ];
+        editPayMode.innerHTML = '';
+        modes.forEach(m => {
+            const opt = document.createElement('option');
+            opt.value = m.val;
+            opt.textContent = m.label;
+            editPayMode.appendChild(opt);
+        });
+        if (currentMode) editPayMode.value = currentMode;
+    }
+
+    function toggleEditPayModeFields() {
+        const accountType = document.getElementById('editPayAccountType').value;
+        const mode = editPayMode.value;
+        if (accountType === 'supplier' && mode === 'Cheque') {
+            editPayChequeFields.classList.remove('d-none');
+            editPayBankFields.classList.add('d-none');
+            editPayRefWrap.classList.add('d-none');
+            editPayRemarksWrap.className = 'col-12';
+        } else if (accountType === 'supplier' && mode === 'Bank') {
+            editPayBankFields.classList.remove('d-none');
+            editPayChequeFields.classList.add('d-none');
+            editPayRefWrap.classList.add('d-none');
+            editPayRemarksWrap.className = 'col-12';
+        } else {
+            editPayChequeFields.classList.add('d-none');
+            editPayBankFields.classList.add('d-none');
+            editPayRefWrap.classList.remove('d-none');
+            editPayRemarksWrap.className = 'col-md-7';
+        }
+    }
+
+    editPayMode.addEventListener('change', toggleEditPayModeFields);
+
+    function recalcEditPayAllocations() {
+        let totalAllocated = 0;
+        const totalAmount = parseFloat(editPayAmount.value) || 0;
+
+        editPayBillsBody.querySelectorAll('.edit-pay-allocate-input').forEach(inp => {
+            let val = parseFloat(inp.value) || 0;
+            const bal = parseFloat(inp.dataset.balance) || 0;
+            if (val < 0) val = 0;
+            if (val > bal) {
+                val = bal;
+                inp.value = val.toFixed(2);
+            }
+            totalAllocated += val;
+        });
+
+        document.getElementById('editPayTotalAllocated').textContent = totalAllocated.toFixed(2);
+        const unallocatedEl = document.getElementById('editPayUnallocated');
+        const unallocated = totalAmount - totalAllocated;
+        unallocatedEl.textContent = unallocated.toFixed(2);
+        if (unallocated < 0) {
+            unallocatedEl.classList.replace('text-success', 'text-danger');
+        } else {
+            unallocatedEl.classList.replace('text-danger', 'text-success');
+        }
+    }
+
+    editPayAmount.addEventListener('input', recalcEditPayAllocations);
+
+    function renderEditPayBills(bills) {
+        editPayCurrentBills = Array.isArray(bills) ? bills : [];
+        editPayBillsBody.innerHTML = '';
+
+        if (editPayCurrentBills.length === 0) {
+            editPayBillsContainer.classList.add('d-none');
+            return;
+        }
+
+        editPayCurrentBills.forEach((bill, idx) => {
+            const allocVal = parseFloat(bill.allocated_amount) || 0;
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+                <td>${escapeHtmlLedger(bill.invoice_number)}</td>
+                <td>${escapeHtmlLedger(bill.date)}</td>
+                <td class="text-end">₹${Number(bill.total_amount || 0).toFixed(2)}</td>
+                <td class="text-end text-danger fw-bold">₹${Number(bill.balance || 0).toFixed(2)}</td>
+                <td>
+                    <div class="d-flex align-items-center justify-content-end gap-2">
+                        <input class="form-check-input mt-0 edit-pay-allocate-check" type="checkbox" data-index="${idx}" ${allocVal > 0 ? 'checked' : ''} title="Auto Allocate">
+                        <input type="number" step="0.01" min="0" class="form-control form-control-sm text-end edit-pay-allocate-input"
+                               data-index="${idx}" data-balance="${Number(bill.balance || 0)}" value="${allocVal.toFixed(2)}" style="width: 100px;">
+                    </div>
+                </td>
+            `;
+            editPayBillsBody.appendChild(tr);
+        });
+
+        editPayBillsContainer.classList.remove('d-none');
+
+        editPayBillsBody.querySelectorAll('.edit-pay-allocate-input').forEach(inp => {
+            inp.addEventListener('input', function() {
+                const idx = this.dataset.index;
+                const chk = editPayBillsBody.querySelector(`.edit-pay-allocate-check[data-index="${idx}"]`);
+                if (chk) chk.checked = (parseFloat(this.value) || 0) > 0;
+                recalcEditPayAllocations();
+            });
+        });
+
+        editPayBillsBody.querySelectorAll('.edit-pay-allocate-check').forEach(chk => {
+            chk.addEventListener('change', function() {
+                const idx = this.dataset.index;
+                const inp = editPayBillsBody.querySelector(`.edit-pay-allocate-input[data-index="${idx}"]`);
+                if (!inp) return;
+                if (this.checked) {
+                    const totalAmount = parseFloat(editPayAmount.value) || 0;
+                    let others = 0;
+                    editPayBillsBody.querySelectorAll('.edit-pay-allocate-input').forEach(other => {
+                        if (other !== inp) others += parseFloat(other.value) || 0;
+                    });
+                    const remaining = Math.max(0, totalAmount - others);
+                    const bal = parseFloat(inp.dataset.balance) || 0;
+                    inp.value = Math.min(remaining, bal).toFixed(2);
+                } else {
+                    inp.value = '0.00';
+                }
+                recalcEditPayAllocations();
+            });
+        });
+
+        recalcEditPayAllocations();
+    }
+
+    async function openEditPaymentModal(accountType, paymentId) {
+        editPayError.classList.add('d-none');
+        editPayError.textContent = '';
+        const saveBtn = document.getElementById('saveEditPaymentBtn');
+        if (saveBtn) {
+            saveBtn.disabled = false;
+            saveBtn.textContent = 'Update Payment';
+        }
+
+        try {
+            const resp = await fetch(`/api/accounting/payment/${encodeURIComponent(accountType)}/${encodeURIComponent(paymentId)}/`, {
+                credentials: 'same-origin',
+                showLoader: true
+            });
+            const payload = await resp.json();
+            if (!resp.ok || !payload.success) {
+                alert(payload.error || 'Could not load payment details.');
+                return;
+            }
+
+            const p = payload.payment;
+            const details = p.payment_details || {};
+            document.getElementById('editPayId').value = p.id;
+            document.getElementById('editPayAccountType').value = p.account_type;
+            document.getElementById('editPayPartyId').value = p.party_id;
+            document.getElementById('editPaySaveUrl').value = p.save_url;
+            document.getElementById('editPayPartyName').textContent = `${p.party_name} (${p.account_type === 'supplier' ? 'Supplier' : 'Customer'})`;
+            document.getElementById('editPayDate').value = p.payment_date || '';
+            editPayAmount.value = Number(p.amount || 0).toFixed(2);
+            populateEditPayModes(p.account_type, p.payment_mode);
+
+            document.getElementById('editPayChequeNumber').value = details.cheque_number || (p.payment_mode === 'Cheque' ? p.reference_number : '') || '';
+            document.getElementById('editPayChequeBank').value = details.bank_name || '';
+            document.getElementById('editPayChequeDate').value = details.cheque_date || '';
+            document.getElementById('editPayBankTxnId').value = details.txn_id || (p.payment_mode === 'Bank' ? p.reference_number : '') || '';
+            document.getElementById('editPayBankName').value = details.bank_name || '';
+            document.getElementById('editPayReference').value = p.reference_number || '';
+            document.getElementById('editPayRemarks').value = p.remarks || '';
+
+            toggleEditPayModeFields();
+            renderEditPayBills(payload.credit_bills || []);
+            bootstrap.Modal.getOrCreateInstance(editPayModalEl).show();
+        } catch (err) {
+            console.error(err);
+            alert('Server error while loading payment details.');
+        }
+    }
+
+    document.getElementById('saveEditPaymentBtn').addEventListener('click', async function() {
+        editPayError.classList.add('d-none');
+        const showErr = (msg) => {
+            editPayError.textContent = msg;
+            editPayError.classList.remove('d-none');
+        };
+
+        const paymentId = parseInt(document.getElementById('editPayId').value, 10);
+        const accountType = document.getElementById('editPayAccountType').value;
+        const partyId = parseInt(document.getElementById('editPayPartyId').value, 10);
+        const saveUrl = document.getElementById('editPaySaveUrl').value;
+        const paymentDate = document.getElementById('editPayDate').value;
+        const mode = editPayMode.value;
+        const amount = parseFloat(editPayAmount.value) || 0;
+        const remarks = document.getElementById('editPayRemarks').value.trim();
+
+        if (!paymentDate || amount <= 0) {
+            showErr('Please enter a valid payment date and amount greater than 0.');
+            return;
+        }
+
+        let totalAllocated = 0;
+        const adjusted_invoices = [];
+        editPayBillsBody.querySelectorAll('.edit-pay-allocate-input').forEach(inp => {
+            const idx = parseInt(inp.dataset.index, 10);
+            const val = parseFloat(inp.value) || 0;
+            if (val > 0 && editPayCurrentBills[idx]) {
+                totalAllocated += val;
+                adjusted_invoices.push({ id: editPayCurrentBills[idx].id, amount: val });
+            }
+        });
+
+        if (totalAllocated - amount > 0.009) {
+            showErr('Allocated amount cannot exceed total payment amount.');
+            return;
+        }
+
+        const payment_details = {};
+        let reference_number = document.getElementById('editPayReference').value.trim();
+        if (accountType === 'supplier') {
+            if (mode === 'Cheque') {
+                payment_details.cheque_number = document.getElementById('editPayChequeNumber').value.trim();
+                payment_details.bank_name = document.getElementById('editPayChequeBank').value.trim();
+                payment_details.cheque_date = document.getElementById('editPayChequeDate').value;
+                reference_number = payment_details.cheque_number;
+                if (!payment_details.cheque_number) {
+                    showErr('Cheque number is required.');
+                    return;
+                }
+            } else if (mode === 'Bank') {
+                payment_details.txn_id = document.getElementById('editPayBankTxnId').value.trim();
+                payment_details.bank_name = document.getElementById('editPayBankName').value.trim();
+                reference_number = payment_details.txn_id;
+                if (!payment_details.txn_id) {
+                    showErr('Transaction ID / UTR is required.');
+                    return;
+                }
+            }
+        }
+
+        const body = {
+            payment_id: paymentId,
+            payment_date: paymentDate,
+            amount,
+            payment_mode: mode,
+            reference_number,
+            remarks,
+            payment_details,
+            adjusted_invoices,
+        };
+        if (accountType === 'supplier') {
+            body.supplier_id = partyId;
+        } else {
+            body.customer_id = partyId;
+        }
+
+        const csrfToken = document.querySelector('#jvForm input[name="csrfmiddlewaretoken"]')?.value || '';
+        this.disabled = true;
+        this.textContent = 'Updating...';
+        try {
+            const resp = await fetch(saveUrl, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRFToken': csrfToken
+                },
+                body: JSON.stringify(body)
+            });
+            const result = await resp.json();
+            if (result.success) {
+                window.location.reload();
+            } else {
+                showErr(result.error || 'Failed to update payment.');
+                this.disabled = false;
+                this.textContent = 'Update Payment';
+            }
+        } catch (err) {
+            console.error(err);
+            showErr('Server error while updating payment.');
+            this.disabled = false;
+            this.textContent = 'Update Payment';
+        }
+    });
+
+    // Delegated clicks for JV Edit and Payment Edit inside Ledger table
+    const ledgerTable = document.getElementById('ledgerDataTable');
+    if (ledgerTable) {
+        ledgerTable.addEventListener('click', function(e) {
+            const jvBtn = e.target.closest('.btn-edit-jv');
+            if (jvBtn) {
+                jvIdHidden.value = jvBtn.dataset.jvId || '';
+                jvSearchInput.value = activeAccountLabel || '';
+                jvHiddenInput.value = activeAccountId || '';
+                jvSearchInput.readOnly = true;
+                jvDateInput.value = jvBtn.dataset.date || defaultJvDate;
+                jvEntryTypeSelect.value = jvBtn.dataset.entryType === 'Credit' ? 'Credit' : 'Debit';
+                jvAmountInput.value = jvBtn.dataset.amount || '';
+                jvRefInput.value = jvBtn.dataset.ref || '';
+                jvRemarksInput.value = jvBtn.dataset.remarks || '';
+                jvModalTitleText.textContent = 'Edit Journal Voucher (JV) Entry';
+                if (jvModalIcon) jvModalIcon.className = 'fas fa-edit me-2';
+                jvSubmitBtn.textContent = 'Update JV Entry';
+                bootstrap.Modal.getOrCreateInstance(jvModalEl).show();
+                return;
+            }
+
+            const payBtn = e.target.closest('.btn-edit-payment');
+            if (payBtn) {
+                openEditPaymentModal(payBtn.dataset.accountType, payBtn.dataset.paymentId);
+            }
+        });
+    }
 });
 
 function applyLedgerPreset(preset) {
@@ -600,6 +1135,7 @@ function exportLedgerCSV() {
         const cols = row.querySelectorAll('th, td');
         const rowData = [];
         cols.forEach(col => {
+            if (col.classList.contains('no-print')) return;
             let text = col.innerText.replace(/"/g, '""').trim();
             text = text.replace(/\n/g, ' ');
             rowData.push(`"${text}"`);

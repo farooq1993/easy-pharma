@@ -49,6 +49,339 @@ def _apply_purchase_stock_delta(batch, delta):
     batch.initial_quantity = max(0, initial_quantity)
 
 
+_EXPIRY_EXEMPT_TYPES = {'GENERAL', 'SURGICAL', 'AYURVEDIC'}
+_EXPIRY_EXEMPT_SCHEDULES = {'GENERAL', 'AYURVEDIC'}
+
+
+def _is_expiry_exempt_product(product):
+    if not product:
+        return False
+    type_name = (product.product_type.name if getattr(product, 'product_type', None) else '') or ''
+    sched_name = (product.product_schedule.schedule_name if getattr(product, 'product_schedule', None) else '') or ''
+    return (
+        type_name.strip().upper() in _EXPIRY_EXEMPT_TYPES
+        or sched_name.strip().upper() in _EXPIRY_EXEMPT_SCHEDULES
+    )
+
+
+def _parse_opening_expiry_date(raw_expiry, product=None):
+    """Parse opening stock expiry input into a datetime.date (matching Purchase Entry formats)."""
+    text = str(raw_expiry or '').strip()
+    if not text:
+        if _is_expiry_exempt_product(product):
+            return datetime(2099, 12, 1).date()
+        raise ValueError(f"Expiry date is required for '{product.product_name if product else 'item'}'.")
+
+    cleaned = re.sub(r'[/.\s_]+', '-', text)
+    parts = [p for p in cleaned.split('-') if p]
+
+    year = month = day = None
+    if len(parts) == 3:
+        if len(parts[0]) == 4:
+            year, month, day = int(parts[0]), int(parts[1]), int(parts[2])
+        elif len(parts[2]) == 4:
+            day, month, year = int(parts[0]), int(parts[1]), int(parts[2])
+    elif len(parts) == 2:
+        p1, p2 = parts
+        if len(p1) == 4 and len(p2) <= 2:
+            year, month, day = int(p1), int(p2), 1
+        else:
+            month, year, day = int(p1), int(p2), 1
+    else:
+        digits = re.sub(r'\D', '', cleaned)
+        if len(digits) == 3:
+            month, year, day = int(digits[0]), int(digits[1:]), 1
+        elif len(digits) == 4:
+            month, year, day = int(digits[:2]), int(digits[2:]), 1
+        elif len(digits) == 6:
+            first4 = int(digits[:4])
+            if 2000 <= first4 <= 2100:
+                year, month, day = first4, int(digits[4:]), 1
+            else:
+                month, year, day = int(digits[:2]), int(digits[2:]), 1
+        elif len(digits) == 8:
+            day, month, year = int(digits[:2]), int(digits[2:4]), int(digits[4:])
+
+    if year is not None and year < 100:
+        year += 2000
+    if year is None or month is None or day is None or not (2000 <= year <= 2100):
+        raise ValueError(f"Invalid expiry date '{text}'. Use MM-YY format (e.g. 04-27).")
+
+    try:
+        return datetime(year, month, day).date()
+    except ValueError as exc:
+        raise ValueError(f"Invalid expiry date '{text}'. Use MM-YY format (e.g. 04-27).") from exc
+
+
+def _serialize_opening_stock_edit_data(stock):
+    items = [{
+        'product_id': item.product.id,
+        'name': item.product.product_name,
+        'batch_number': item.batch_number,
+        'expiry_date': item.expiry_date.strftime('%Y-%m') if item.expiry_date else '',
+        'quantity': item.quantity,
+        'purchase_price': float(item.purchase_price),
+        'mrp': float(item.mrp),
+        'tax_percentage': float(item.tax_percentage),
+        'total': float(item.total_amount),
+        'schedule_name': item.product.product_schedule.schedule_name if item.product.product_schedule else '',
+        'product_type_name': item.product.product_type.name if item.product.product_type else '',
+    } for item in stock.items.select_related('product', 'product__product_schedule', 'product__product_type').all()]
+
+    return {
+        'id': stock.id,
+        'voucher_number': stock.voucher_number,
+        'opening_stock_date': stock.opening_stock_date.strftime('%Y-%m-%d') if stock.opening_stock_date else '',
+        'items': items,
+        'sub_total': float(stock.sub_total),
+        'tax_amount': float(stock.tax_amount),
+        'discount_amount': float(stock.discount_amount),
+        'total_amount': float(stock.total_amount),
+    }
+
+
+def _save_opening_stock(request, data, stock_id=None):
+    """Create or update OpeningStock with batched product & StockBatch writes."""
+    raw_items = data.get('items') or []
+    with transaction.atomic():
+        old_items = []
+        if stock_id:
+            stock = OpeningStock.objects.get(id=stock_id, tenant=request.tenant)
+            old_items = list(stock.items.select_related('product').all())
+        else:
+            stock = OpeningStock(tenant=request.tenant)
+
+        product_ids = set()
+        for item in raw_items:
+            raw_pid = item.get('product_id')
+            if raw_pid:
+                try:
+                    product_ids.add(int(raw_pid))
+                except (ValueError, TypeError):
+                    pass
+
+        products_by_id = Products.objects.filter(
+            id__in=product_ids,
+            tenant=request.tenant,
+        ).select_related('product_type', 'product_schedule').in_bulk()
+        products_by_name = {}
+
+        resolved_items = []
+        new_batch_units = {}
+        for item in raw_items:
+            prod_id = item.get('product_id')
+            product = None
+            if prod_id:
+                try:
+                    product = products_by_id.get(int(prod_id))
+                except (ValueError, TypeError):
+                    product = None
+
+            fallback_name = (item.get('name') or item.get('product_name') or '').strip()
+            if not product and fallback_name:
+                product = products_by_name.get(fallback_name.casefold())
+                if not product:
+                    product = Products.objects.filter(
+                        product_name__iexact=fallback_name,
+                        tenant=request.tenant,
+                    ).select_related('product_type', 'product_schedule').first()
+                    if product:
+                        products_by_name[fallback_name.casefold()] = product
+
+            if not product:
+                raise Products.DoesNotExist(f"Product '{fallback_name or prod_id}' not found.")
+
+            batch_number = str(item.get('batch_number') or '').strip() or 'OPENING'
+            quantity = int(item['quantity'])
+            expiry_date = _parse_opening_expiry_date(item.get('expiry_date'), product=product)
+
+            resolved_items.append((item, product, batch_number, quantity, expiry_date))
+            key = (product.id, batch_number)
+            new_batch_units[key] = new_batch_units.get(key, 0) + quantity
+
+        old_batch_units = {}
+        old_product_names = {}
+        for old_item in old_items:
+            key = (old_item.product_id, old_item.batch_number)
+            old_batch_units[key] = old_batch_units.get(key, 0) + int(old_item.quantity)
+            old_product_names[old_item.product_id] = old_item.product.product_name
+
+        all_prod_ids = {pid for pid, _ in old_batch_units} | {pid for pid, _ in new_batch_units}
+        all_batch_numbers = {bn for _, bn in old_batch_units} | {bn for _, bn in new_batch_units}
+
+        existing_batches = {}
+        if all_prod_ids and all_batch_numbers:
+            existing_batches = {
+                (batch.product_id, batch.batch_number): batch
+                for batch in StockBatch.objects.select_for_update().filter(
+                    tenant=request.tenant,
+                    product_id__in=all_prod_ids,
+                    batch_number__in=all_batch_numbers,
+                )
+            }
+
+        if stock_id:
+            for (prod_id, b_num), old_total_units in old_batch_units.items():
+                batch = existing_batches.get((prod_id, b_num))
+                if batch and batch.current_quantity < batch.initial_quantity:
+                    new_total_units = new_batch_units.get((prod_id, b_num))
+                    prod_name = old_product_names.get(prod_id, 'Item')
+                    if new_total_units is None:
+                        return JsonResponse({
+                            'success': False,
+                            'error': f"Cannot remove item '{prod_name}' (Batch {b_num}) because some quantity has already been sold."
+                        }, status=400)
+                    if new_total_units < old_total_units:
+                        return JsonResponse({
+                            'success': False,
+                            'error': f"Cannot reduce quantity of '{prod_name}' (Batch {b_num}) because some quantity has already been sold."
+                        }, status=400)
+
+            stock.items.all().delete()
+
+        computed_sub_total = sum(
+            (Decimal(str(qty)) * Decimal(str(raw.get('purchase_price') or 0)) for raw, _, _, qty, _ in resolved_items),
+            Decimal('0.00'),
+        )
+        computed_tax_amount = sum(
+            (
+                Decimal(str(qty)) * Decimal(str(raw.get('purchase_price') or 0))
+                * (Decimal(str(raw.get('tax_percentage') or 0)) / Decimal('100'))
+                for raw, _, _, qty, _ in resolved_items
+            ),
+            Decimal('0.00'),
+        )
+        stock.opening_stock_date = data.get('opening_stock_date') or stock.opening_stock_date or timezone.localdate()
+        stock.sub_total = Decimal(str(data['sub_total'])) if data.get('sub_total') is not None else computed_sub_total
+        stock.tax_amount = Decimal(str(data['tax_amount'])) if data.get('tax_amount') is not None else computed_tax_amount
+        stock.discount_percentage = Decimal(str(data.get('discount_percentage', 0) or 0))
+        stock.discount_amount = Decimal(str(data.get('discount_amount', 0) or 0))
+        stock.total_amount = (
+            Decimal(str(data['total_amount']))
+            if data.get('total_amount') is not None
+            else (stock.sub_total + stock.tax_amount - stock.discount_amount)
+        )
+
+        if not stock_id or not stock.voucher_number:
+            stock.voucher_number = OpeningStock.generate_voucher_number(
+                tenant=request.tenant,
+                opening_stock_date=stock.opening_stock_date
+            )
+        stock.save()
+
+        now_ts = timezone.now()
+        opening_items_to_create = []
+        new_batches = {}
+        batches_to_update = {}
+        affected_product_ids = {pid for pid, _ in old_batch_units}
+
+        for item, product, batch_number, quantity, expiry_date in resolved_items:
+            affected_product_ids.add(product.id)
+            conversion_factor = Decimal(str(product.conversion_factor or 1))
+            unit_purchase_price = Decimal(str(item.get('purchase_price') or 0))
+            unit_mrp = Decimal(str(item.get('mrp') or 0))
+            batch_purchase_price = unit_purchase_price * conversion_factor
+            batch_mrp = unit_mrp * conversion_factor
+            batch_sale_price = unit_mrp
+
+            tax_pct = Decimal(str(item.get('tax_percentage', 0) or 0))
+            line_sub = Decimal(str(quantity)) * unit_purchase_price
+            default_line_total = line_sub + (line_sub * tax_pct / Decimal('100'))
+            line_total = Decimal(str(item['total'])) if item.get('total') is not None else default_line_total
+
+            opening_items_to_create.append(OpeningStockItem(
+                tenant=request.tenant,
+                opening_stock=stock,
+                product=product,
+                batch_number=batch_number,
+                expiry_date=expiry_date,
+                quantity=quantity,
+                purchase_price=unit_purchase_price,
+                mrp=unit_mrp,
+                tax_percentage=tax_pct,
+                total_amount=line_total,
+            ))
+
+            key = (product.id, batch_number)
+            prev_units = old_batch_units.pop(key, 0)
+            net_delta = quantity - prev_units
+
+            if key in existing_batches:
+                batch = existing_batches[key]
+                _apply_purchase_stock_delta(batch, net_delta)
+                batch.purchase_price = batch_purchase_price
+                batch.mrp = batch_mrp
+                batch.sale_price = batch_sale_price
+                batch.expiry_date = expiry_date
+                batch.updated_at = now_ts
+                batches_to_update[batch.pk] = batch
+            elif key in new_batches:
+                batch = new_batches[key]
+                batch.current_quantity = max(0, batch.current_quantity + quantity)
+                batch.initial_quantity = max(0, batch.initial_quantity + quantity)
+                batch.purchase_price = batch_purchase_price
+                batch.mrp = batch_mrp
+                batch.sale_price = batch_sale_price
+                batch.expiry_date = expiry_date
+            else:
+                init_qty = max(0, quantity)
+                new_batches[key] = StockBatch(
+                    tenant=request.tenant,
+                    product=product,
+                    batch_number=batch_number,
+                    expiry_date=expiry_date,
+                    purchase_price=batch_purchase_price,
+                    mrp=batch_mrp,
+                    sale_price=batch_sale_price,
+                    initial_quantity=init_qty,
+                    current_quantity=init_qty,
+                    created_at=now_ts,
+                    updated_at=now_ts,
+                )
+
+        for (prod_id, b_num), prev_units in old_batch_units.items():
+            batch = existing_batches.get((prod_id, b_num))
+            if batch:
+                _apply_purchase_stock_delta(batch, -prev_units)
+                batch.updated_at = now_ts
+                batches_to_update[batch.pk] = batch
+
+        if opening_items_to_create:
+            OpeningStockItem.objects.bulk_create(opening_items_to_create)
+        if new_batches:
+            StockBatch.objects.bulk_create(list(new_batches.values()))
+        if batches_to_update:
+            StockBatch.objects.bulk_update(
+                batches_to_update.values(),
+                [
+                    'current_quantity',
+                    'initial_quantity',
+                    'purchase_price',
+                    'mrp',
+                    'sale_price',
+                    'expiry_date',
+                    'updated_at',
+                ],
+            )
+
+    tenant_id = request.tenant.id
+    try:
+        from easypharma.views.reports import invalidate_stock_cache, invalidate_product_history_cache
+        from easypharma.views.sales import invalidate_pos_cache
+        invalidate_stock_cache(tenant_id)
+        invalidate_pos_cache(tenant_id)
+        for pid in affected_product_ids:
+            invalidate_product_history_cache(tenant_id, pid)
+    except Exception as exc:
+        logger.warning('Opening stock saved but cache invalidation failed: %s', exc)
+
+    return JsonResponse({
+        'success': True,
+        'stock_id': stock.id,
+        'voucher_number': stock.voucher_number,
+    })
+
+
 @method_decorator(ensure_csrf_cookie, name='dispatch')
 class PurchaseEntryView(LoginRequiredMixin,View):
     template_name = 'purchase/entry.html'
@@ -97,6 +430,7 @@ class PurchaseEntryView(LoginRequiredMixin,View):
                     'items': items,
                     'discount_amount': float(invoice.discount_amount),
                     'discount_percentage': float(invoice.discount_percentage or 0),
+                    'total_amount': float(invoice.total_amount or 0),
                     'payment_mode': invoice.payment_mode
                 }
             except PurchaseInvoice.DoesNotExist:
@@ -126,8 +460,12 @@ class PurchaseEntryView(LoginRequiredMixin,View):
                 from easypharma.utility.fy_helper import is_date_in_locked_fy
                 try:
                     raw_purchase_date = str(purchase_date_str).split('T')[0].strip()
-                    if re.match(r'^\d{2}-\d{2}-\d{4}$', raw_purchase_date):
-                        p_date = datetime.strptime(raw_purchase_date, '%d-%m-%Y').date()
+                    normalized_raw = re.sub(r'[/.\s]+', '-', raw_purchase_date)
+                    if re.match(r'^\d{1,2}-\d{1,2}-\d{4}$', normalized_raw):
+                        p_date = datetime.strptime(normalized_raw, '%d-%m-%Y').date()
+                        data['purchase_date'] = p_date.strftime('%Y-%m-%d')
+                    elif re.match(r'^\d{1,2}-\d{1,2}-\d{2}$', normalized_raw):
+                        p_date = datetime.strptime(normalized_raw, '%d-%m-%y').date()
                         data['purchase_date'] = p_date.strftime('%Y-%m-%d')
                     else:
                         p_date = datetime.strptime(raw_purchase_date, '%Y-%m-%d').date()
@@ -874,7 +1212,7 @@ class ProductBatchHistoryView(LoginRequiredMixin,View):
             StockBatch.objects
             .filter(tenant=request.tenant, product_id=product_id)
             .order_by('-expiry_date')
-            .values('batch_number', 'expiry_date', 'mrp', 'purchase_price', 'current_quantity', 'product__conversion_factor')[:10]
+            .values('batch_number', 'expiry_date', 'mrp', 'purchase_price', 'current_quantity', 'product__conversion_factor')[:100]
         )
         result = [
             {
@@ -1166,36 +1504,15 @@ class OpeningStockEntryView(LoginRequiredMixin, View):
         product_schedules = ProductSchedule.objects.filter(Q(tenant=request.tenant) | Q(tenant__isnull=True))
         drug_companies = DrugCompany.objects.filter(Q(tenant=request.tenant) | Q(tenant__isnull=True))
         product_contents = ProductContent.objects.filter(Q(tenant=request.tenant) | Q(tenant__isnull=True)).order_by('content_name')
+        general_setup, _ = GeneralSetup.objects.get_or_create(tenant=request.tenant)
 
         edit_data = None
         if stock_id:
             try:
                 stock = OpeningStock.objects.get(id=stock_id, tenant=request.tenant)
-                items = [{
-                    'product_id': item.product.id,
-                    'name': item.product.product_name,
-                    'batch_number': item.batch_number,
-                    'expiry_date': item.expiry_date.strftime('%Y-%m'),
-                    'quantity': item.quantity,
-                    'purchase_price': float(item.purchase_price),
-                    'mrp': float(item.mrp),
-                    'tax_percentage': float(item.tax_percentage),
-                    'total': float(item.total_amount),
-                    'schedule_name': item.product.product_schedule.schedule_name if item.product.product_schedule else ''
-                } for item in stock.items.all()]
-
-                edit_data = {
-                    'id': stock.id,
-                    'voucher_number': stock.voucher_number,
-                    'opening_stock_date': stock.opening_stock_date.strftime('%Y-%m-%d') if stock.opening_stock_date else '',
-                    'items': items,
-                    'sub_total': float(stock.sub_total),
-                    'tax_amount': float(stock.tax_amount),
-                    'discount_amount': float(stock.discount_amount),
-                    'total_amount': float(stock.total_amount),
-                }
+                edit_data = _serialize_opening_stock_edit_data(stock)
             except OpeningStock.DoesNotExist:
-                return redirect('opening_stock_list')
+                return redirect('opening_stock')
 
         return render(request, self.template_name, {
             'products': products,
@@ -1204,114 +1521,17 @@ class OpeningStockEntryView(LoginRequiredMixin, View):
             'product_schedules': product_schedules,
             'drug_companies': drug_companies,
             'product_contents': product_contents,
-            'edit_data': json.dumps(edit_data) if edit_data else None,
-            'today': now().date()
+            'edit_data': json.dumps(edit_data).replace('</', '<\\/') if edit_data else None,
+            'today': now().date(),
+            'general_setup': general_setup,
         })
 
     def post(self, request, stock_id=None):
         try:
             data = json.loads(request.body)
-            with transaction.atomic():
-                if stock_id:
-                    # Revert old stock
-                    stock = OpeningStock.objects.get(id=stock_id, tenant=request.tenant)
-                    for item in stock.items.all():
-                        batch = StockBatch.objects.filter(
-                            tenant=request.tenant, 
-                            product=item.product, 
-                            batch_number=item.batch_number
-                        ).first()
-                        if batch:
-                            quantity_units = int(item.quantity)
-                            batch.current_quantity -= quantity_units
-                            batch.initial_quantity -= quantity_units
-                            if batch.current_quantity < 0:
-                                batch.current_quantity = 0
-                            if batch.initial_quantity < 0:
-                                batch.initial_quantity = 0
-                            batch.save()
-                    stock.items.all().delete()
-                else:
-                    stock = OpeningStock(tenant=request.tenant)
-
-                stock.opening_stock_date = data['opening_stock_date']
-                stock.sub_total = data['sub_total']
-                stock.tax_amount = data['tax_amount']
-                stock.discount_percentage = data.get('discount_percentage', 0)
-                stock.discount_amount = data.get('discount_amount', 0)
-                stock.total_amount = data['total_amount']
-
-                if not stock_id or not stock.voucher_number:
-                    stock.voucher_number = OpeningStock.generate_voucher_number(
-                        tenant=request.tenant,
-                        opening_stock_date=data['opening_stock_date']
-                    )
-                stock.save()
-
-                for item in data['items']:
-                    prod_id = item.get('product_id')
-                    product = None
-                    if prod_id:
-                        try:
-                            product = Products.objects.filter(id=int(prod_id), tenant=request.tenant).first()
-                        except (ValueError, TypeError):
-                            product = None
-                    if not product and item.get('name'):
-                        product = Products.objects.filter(product_name__iexact=str(item['name']).strip(), tenant=request.tenant).first()
-                    if not product:
-                        raise Products.DoesNotExist(f"Product '{item.get('name') or prod_id}' not found.")
-                    
-                    expiry_str = item['expiry_date']
-                    if expiry_str and len(expiry_str) <= 7:  # e.g. "2028-01", "01-28", "01-2028"
-                        try:
-                            if '-' in expiry_str:
-                                parts = expiry_str.split('-')
-                                if len(parts[0]) == 4:  # YYYY-MM format
-                                    year, month = parts[0], parts[1]
-                                else:  # MM-YY or MM-YYYY format
-                                    month, year = parts[0], parts[1]
-                                    if len(year) == 2:
-                                        year = '20' + year
-                                expiry_date = f"{year}-{month.zfill(2)}-01"
-                            else:
-                                expiry_date = expiry_str
-                        except:
-                            expiry_date = expiry_str + "-01" if len(expiry_str) == 5 else expiry_str
-                    else:
-                        expiry_date = expiry_str
-
-                    OpeningStockItem.objects.create(
-                        tenant=request.tenant,
-                        opening_stock_id=stock.id,
-                        product=product,
-                        batch_number=item['batch_number'],
-                        expiry_date=expiry_date,
-                        quantity=item['quantity'],
-                        purchase_price=item['purchase_price'],
-                        mrp=item['mrp'],
-                        tax_percentage=item.get('tax_percentage', 0),
-                        total_amount=item['total']
-                    )
-
-                # Invalidate caches after successful save
-                try:
-                    from easypharma.views.reports import invalidate_stock_cache, invalidate_product_history_cache
-                    from easypharma.views.sales import invalidate_pos_cache
-                    invalidate_stock_cache(request.tenant.id)
-                    invalidate_pos_cache(request.tenant.id)
-                    for item in data['items']:
-                        invalidate_product_history_cache(request.tenant.id, item['product_id'])
-                except Exception:
-                    pass
-
-                return JsonResponse({
-                    'success': True,
-                    'stock_id': stock.id,
-                    'voucher_number': stock.voucher_number,
-                })
+            return _save_opening_stock(request, data, stock_id=stock_id)
         except Exception as e:
-            import traceback
-            traceback.print_exc()
+            logger.exception('OpeningStockEntryView post failed')
             return JsonResponse({'success': False, 'error': str(e)}, status=400)
 
 
@@ -1322,173 +1542,39 @@ class OpeningStockEditView(LoginRequiredMixin, View):
         try:
             stock = OpeningStock.objects.get(id=stock_id, tenant=request.tenant)
         except OpeningStock.DoesNotExist:
-            return redirect('opening_stock_list')
+            return redirect('opening_stock')
 
         products = []
         product_taxes = ProductTax.objects.filter(tenant=request.tenant)
         product_type = ProductType.objects.filter(tenant=request.tenant).order_by('name')
-        
         product_schedules = ProductSchedule.objects.filter(Q(tenant=request.tenant) | Q(tenant__isnull=True))
         drug_companies = DrugCompany.objects.filter(Q(tenant=request.tenant) | Q(tenant__isnull=True))
         product_contents = ProductContent.objects.filter(Q(tenant=request.tenant) | Q(tenant__isnull=True)).order_by('content_name')
+        general_setup, _ = GeneralSetup.objects.get_or_create(tenant=request.tenant)
 
-        items = [{
-            'product_id': item.product.id,
-            'name': item.product.product_name,
-            'batch_number': item.batch_number,
-            'expiry_date': item.expiry_date.strftime('%Y-%m') if item.expiry_date else '',
-            'quantity': item.quantity,
-            'purchase_price': float(item.purchase_price),
-            'mrp': float(item.mrp),
-            'tax_percentage': float(item.tax_percentage),
-            'total': float(item.total_amount)
-        } for item in stock.items.all()]
-
-        edit_data = {
-            'id': stock.id,
-            'voucher_number': stock.voucher_number,
-            'opening_stock_date': stock.opening_stock_date.strftime('%Y-%m-%d'),
-            'items': items,
-            'sub_total': float(stock.sub_total),
-            'tax_amount': float(stock.tax_amount),
-            'total_amount': float(stock.total_amount),
-        }
+        edit_data = _serialize_opening_stock_edit_data(stock)
 
         return render(request, self.template_name, {
             'stock': stock,
             'products': products,
             'product_taxes': product_taxes,
             'product_schedules': product_schedules,
-            'product_type':product_type,
+            'product_type': product_type,
             'drug_companies': drug_companies,
             'product_contents': product_contents,
-            'edit_data': json.dumps(edit_data),
+            'edit_data': json.dumps(edit_data).replace('</', '<\\/'),
             'today': now().date(),
             'is_edit': True,
+            'general_setup': general_setup,
         })
 
     def post(self, request, stock_id=None):
         try:
             data = json.loads(request.body)
-            with transaction.atomic():
-                if stock_id:
-                    stock = OpeningStock.objects.get(id=stock_id, tenant=request.tenant)
-                    
-                    # Validation: Check if any item has been removed or had its quantity reduced when there are sales
-                    for old_item in stock.items.all():
-                        batch = StockBatch.objects.filter(
-                            tenant=request.tenant, 
-                            product=old_item.product, 
-                            batch_number=old_item.batch_number
-                        ).first()
-                        if batch and batch.current_quantity < batch.initial_quantity:
-                            new_item = None
-                            for it in data['items']:
-                                if int(it['product_id']) == old_item.product.id and it['batch_number'] == old_item.batch_number:
-                                    new_item = it
-                                    break
-                            
-                            if not new_item:
-                                return JsonResponse({
-                                    'error': f"Cannot remove item '{old_item.product.product_name}' (Batch {old_item.batch_number}) because some quantity has already been sold."
-                                }, status=400)
-                            
-                            old_total_units = int(old_item.quantity)
-                            new_total_units = int(new_item['quantity'])
-                            
-                            if new_total_units < old_total_units:
-                                return JsonResponse({
-                                    'error': f"Cannot reduce quantity of '{old_item.product.product_name}' (Batch {old_item.batch_number}) because some quantity has already been sold."
-                                }, status=400)
-
-                    for item in stock.items.all():
-                        batch = StockBatch.objects.filter(
-                            tenant=request.tenant, 
-                            product=item.product, 
-                            batch_number=item.batch_number
-                        ).first()
-                        if batch:
-                            batch.current_quantity -= int(item.quantity)
-                            batch.initial_quantity -= int(item.quantity)
-                            if batch.current_quantity < 0:
-                                batch.current_quantity = 0
-                            if batch.initial_quantity < 0:
-                                batch.initial_quantity = 0
-                            batch.save()
-                    stock.items.all().delete()
-                else:
-                    stock = OpeningStock(tenant=request.tenant)
-
-                stock.opening_stock_date = data['opening_stock_date']
-                stock.sub_total = data['sub_total']
-                stock.tax_amount = data['tax_amount']
-                stock.discount_percentage = data.get('discount_percentage', 0)
-                stock.discount_amount = data.get('discount_amount', 0)
-                stock.total_amount = data['total_amount']
-
-                if not stock_id or not stock.voucher_number:
-                    stock.voucher_number = OpeningStock.generate_voucher_number(
-                        tenant=request.tenant,
-                        opening_stock_date=data['opening_stock_date']
-                    )
-                stock.save()
-
-                for item in data['items']:
-                    product = Products.objects.get(id=item['product_id'], tenant=request.tenant)
-                    
-                    expiry_str = item['expiry_date']
-                    if expiry_str and len(expiry_str) <= 7:  # e.g. "2028-01", "01-28", "01-2028"
-                        try:
-                            if '-' in expiry_str:
-                                parts = expiry_str.split('-')
-                                if len(parts[0]) == 4:  # YYYY-MM format
-                                    year, month = parts[0], parts[1]
-                                else:  # MM-YY or MM-YYYY format
-                                    month, year = parts[0], parts[1]
-                                    if len(year) == 2:
-                                        year = '20' + year
-                                expiry_date = f"{year}-{month.zfill(2)}-01"
-                            else:
-                                expiry_date = expiry_str
-                        except:
-                            expiry_date = expiry_str + "-01" if len(expiry_str) == 5 else expiry_str
-                    else:
-                        expiry_date = expiry_str
-
-                    OpeningStockItem.objects.create(
-                        tenant=request.tenant,
-                        opening_stock=stock,
-                        product=product,
-                        batch_number=item['batch_number'],
-                        expiry_date=expiry_date,
-                        quantity=item['quantity'],
-                        purchase_price=item['purchase_price'],
-                        mrp=item['mrp'],
-                        tax_percentage=item.get('tax_percentage', 0),
-                        total_amount=item['total']
-                    )
-
-                # Invalidate caches after successful edit
-                try:
-                    from easypharma.views.reports import invalidate_stock_cache, invalidate_product_history_cache
-                    from easypharma.views.sales import invalidate_pos_cache
-                    invalidate_stock_cache(request.tenant.id)
-                    invalidate_pos_cache(request.tenant.id)
-                    for item in data['items']:
-                        invalidate_product_history_cache(request.tenant.id, item['product_id'])
-                except Exception:
-                    pass
-
-                return JsonResponse({
-                    'success': True,
-                    'stock_id': stock.id,
-                    'voucher_number': stock.voucher_number,
-                })
+            return _save_opening_stock(request, data, stock_id=stock_id)
         except Exception as e:
-            import traceback
-            traceback.print_exc()
+            logger.exception('OpeningStockEditView post failed')
             return JsonResponse({'success': False, 'error': str(e)}, status=400)
-        return OpeningStockEntryView().post(request, stock_id=stock_id)
 
 
 class OpeningStockDeleteView(LoginRequiredMixin, View):

@@ -5,7 +5,7 @@ from easypharma.views.accounting import (
     DeleteSupplierPaymentView, DeleteExpiryReturnView,
     SupplierUnadjustedReturnsView,
     CustomerPaymentView, DeleteCustomerPaymentView, CustomerCreditBillsView,
-    PrintCustomerPaymentReceiptView,
+    PrintCustomerPaymentReceiptView, LedgerPaymentDetailAPIView,
     SupplierOutstandingView,
     ExpenseListView, ExpenseCreateView, ExpenseUpdateView, ExpenseDeleteView,
     ExpenseCategoryCreateView, ExpenseExportCSVView
@@ -27,6 +27,7 @@ urlpatterns = [
     path('accounting/customer-payment/<int:pk>/delete/', DeleteCustomerPaymentView.as_view(), name='delete_customer_payment'),
     path('accounting/customer-payment/<int:pk>/print/', PrintCustomerPaymentReceiptView.as_view(), name='print_customer_payment_receipt'),
     path('api/customer-credit-bills/', CustomerCreditBillsView.as_view(), name='customer_credit_bills'),
+    path('api/accounting/payment/<str:account_type>/<int:pk>/', LedgerPaymentDetailAPIView.as_view(), name='ledger_payment_detail_api'),
 
     # Expense Management
     path('accounting/expenses/', ExpenseListView.as_view(), name='expense_list'),

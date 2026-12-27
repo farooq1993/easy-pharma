@@ -1,23 +1,115 @@
+from decimal import Decimal
+from collections import defaultdict
+from urllib.parse import urlencode
+
 from django.views import View
 from django.contrib import messages
 from django.shortcuts import render, redirect, get_object_or_404
 from django.http import JsonResponse
+from django.urls import reverse
 from django.db import transaction
 from django.db.models import Sum, Q, F, Count, DecimalField, Value
-from django.core.paginator import Paginator
 from django.utils.timezone import now
 import json
 from django.contrib.auth.mixins import LoginRequiredMixin
 
 from easypharma.models.purchase_invoice import Supplier, PurchaseInvoice
-from easypharma.models.sales import Customer
+from easypharma.models.sales import Customer, SaleInvoice
 from easypharma.models.accounting import (
     SupplierLedger, SupplierPayment, ExpiryReturn, ExpiryReturnItem, 
     CustomerLedger, CustomerPayment, ExpenseCategory, Expense
 )
 from easypharma.models.stock import StockBatch
 
-class SupplierLedgerView(View):
+
+def _parse_ledger_account_id(account_id):
+    if not account_id:
+        return None, None
+    raw = str(account_id).strip().lower()
+    for prefix, party_type in (('customer', 'customer'), ('supplier', 'supplier')):
+        for sep in ('_', ':', '-'):
+            full_prefix = f'{prefix}{sep}'
+            if raw.startswith(full_prefix):
+                return party_type, raw[len(full_prefix):].strip()
+    return None, None
+
+
+def _build_payment_lookup(payments):
+    by_id = {}
+    by_exact = defaultdict(list)
+    by_ref_amt = defaultdict(list)
+    by_date_amt = defaultdict(list)
+    for payment in payments:
+        by_id[payment.id] = payment
+        amt = Decimal(str(payment.amount or 0)).quantize(Decimal('0.01'))
+        ref = (payment.reference_number or '').strip()
+        by_exact[(ref, payment.payment_date, amt)].append(payment)
+        by_ref_amt[(ref, amt)].append(payment)
+        by_date_amt[(payment.payment_date, amt)].append(payment)
+    return by_id, by_exact, by_ref_amt, by_date_amt
+
+
+def _match_payment_for_ledger_entry(entry, lookup, consumed_ids, amt_field):
+    by_id, by_exact, by_ref_amt, by_date_amt = lookup
+    ref = (entry.reference_number or '').strip()
+    amt = Decimal(str(getattr(entry, amt_field, 0) or 0)).quantize(Decimal('0.01'))
+
+    def _first_unconsumed(candidates):
+        for cand in candidates:
+            if cand.id not in consumed_ids:
+                return cand
+        return None
+
+    matched = None
+    if ref.upper().startswith('PAY-') and ref[4:].isdigit():
+        candidate = by_id.get(int(ref[4:]))
+        if candidate and candidate.id not in consumed_ids and not (candidate.reference_number or '').strip():
+            matched = candidate
+
+    if not matched:
+        matched = _first_unconsumed(by_exact.get((ref, entry.date, amt), ()))
+    if not matched and ref:
+        matched = _first_unconsumed(by_ref_amt.get((ref, amt), ()))
+    if not matched:
+        matched = _first_unconsumed(by_date_amt.get((entry.date, amt), ()))
+
+    if matched:
+        consumed_ids.add(matched.id)
+        return matched.id
+    return None
+
+
+def _find_matching_payment_ledger_entry(ledger_model, party_kwargs, old_ref, old_date, old_amount, amt_field):
+    amt = Decimal(str(old_amount or 0)).quantize(Decimal('0.01'))
+    base_qs = ledger_model.objects.filter(
+        **party_kwargs,
+        transaction_type='Payment',
+        reference_number=old_ref,
+    ).order_by('id')
+    exact_match = base_qs.filter(date=old_date, **{amt_field: amt}).first()
+    if exact_match:
+        return exact_match
+    return base_qs.first()
+
+
+def _apply_invoice_payment_allocations(invoice_model, tenant, allocations, direction=1):
+    for adj in allocations:
+        inv_id = adj.get('id')
+        adj_amt = Decimal(str(adj.get('amount') or 0))
+        if not inv_id or adj_amt <= 0:
+            continue
+        try:
+            inv = invoice_model.objects.select_for_update().get(id=inv_id, tenant=tenant)
+        except invoice_model.DoesNotExist:
+            if direction > 0:
+                raise
+            continue
+        current_paid = Decimal(str(inv.paid_amount or 0))
+        inv.paid_amount = max(Decimal('0.00'), current_paid + (direction * adj_amt))
+        inv.save(update_fields=['paid_amount'])
+
+
+class SupplierLedgerView(LoginRequiredMixin, View):
     template_name = 'accounting/ledger.html'
 
     def get(self, request):
@@ -43,12 +135,11 @@ class SupplierLedgerView(View):
         account_type = None
 
         if account_id:
-            account_id_lower = str(account_id).lower().strip()
+            parsed_type, parsed_id = _parse_ledger_account_id(account_id)
             
-            if account_id_lower.startswith('customer_') or account_id_lower.startswith('customer:') or account_id_lower.startswith('customer-'):
+            if parsed_type == 'customer':
                 account_type = 'customer'
-                customer_id = account_id_lower.replace('customer_', '').replace('customer:', '').replace('customer-', '')
-                selected_account = get_object_or_404(Customer, id=customer_id, tenant=request.tenant)
+                selected_account = get_object_or_404(Customer, id=parsed_id, tenant=request.tenant)
                 
                 # Opening balance for customer (debit - credit)
                 opening_balance = 0
@@ -72,35 +163,67 @@ class SupplierLedgerView(View):
                     entries = entries.filter(date__gte=start_date)
                 if end_date:
                     entries = entries.filter(date__lte=end_date)
-                entries = entries.order_by('date', 'id')
+                entries = list(entries.order_by('date', 'id'))
+
+                payments = list(
+                    CustomerPayment.objects.filter(
+                        tenant=request.tenant, customer=selected_account
+                    ).order_by('id')
+                )
+                payment_lookup = _build_payment_lookup(payments)
+                consumed_payment_ids = set()
+                sale_id_by_inv = {
+                    inv.invoice_number: inv.id
+                    for inv in SaleInvoice.objects.filter(
+                        tenant=request.tenant, customer=selected_account
+                    ).order_by('id').only('id', 'invoice_number')
+                }
 
                 if start_date and opening_balance != 0:
                     ledger_entries.append({
+                        'id': None,
                         'date': start_date,
+                        'date_iso': start_date,
                         'transaction_type': 'Opening Balance',
                         'reference_number': '-',
                         'debit': 0,
                         'credit': 0,
                         'balance': opening_balance,
-                        'remarks': 'Brought Forward'
+                        'remarks': 'Brought Forward',
+                        'payment_id': None,
+                        'edit_url': None,
                     })
 
                 for entry in entries:
                     running_balance += entry.debit - entry.credit
+                    payment_id = None
+                    edit_url = None
+                    if entry.transaction_type == 'Payment':
+                        payment_id = _match_payment_for_ledger_entry(
+                            entry, payment_lookup, consumed_payment_ids, 'credit'
+                        )
+                    elif entry.transaction_type == 'Sale' and entry.reference_number:
+                        inv_id = sale_id_by_inv.get(entry.reference_number)
+                        if inv_id:
+                            edit_url = reverse('pos_edit', args=[inv_id])
+
                     ledger_entries.append({
+                        'id': entry.id,
                         'date': entry.date,
+                        'date_iso': entry.date.strftime('%Y-%m-%d') if entry.date else '',
                         'transaction_type': entry.transaction_type,
                         'reference_number': entry.reference_number,
                         'debit': entry.debit,
                         'credit': entry.credit,
                         'balance': running_balance,
                         'remarks': entry.remarks,
+                        'payment_id': payment_id,
+                        'edit_url': edit_url,
                     })
 
-            elif account_id_lower.startswith('supplier_') or account_id_lower.startswith('supplier:') or account_id_lower.startswith('supplier-'):
+            elif parsed_type == 'supplier':
                 account_type = 'supplier'
-                supplier_id = account_id_lower.replace('supplier_', '').replace('supplier:', '').replace('supplier-', '')
-                selected_account = get_object_or_404(Supplier, id=supplier_id, tenant=request.tenant)
+                selected_account = get_object_or_404(Supplier, id=parsed_id, tenant=request.tenant)
                 
                 # Opening balance for supplier (credit - debit)
                 opening_balance = 0
@@ -124,30 +247,63 @@ class SupplierLedgerView(View):
                     entries = entries.filter(date__gte=start_date)
                 if end_date:
                     entries = entries.filter(date__lte=end_date)
-                entries = entries.order_by('date', 'id')
+                entries = list(entries.order_by('date', 'id'))
+
+                payments = list(
+                    SupplierPayment.objects.filter(
+                        tenant=request.tenant, supplier=selected_account
+                    ).order_by('id')
+                )
+                payment_lookup = _build_payment_lookup(payments)
+                consumed_payment_ids = set()
+                purchase_id_by_inv = {
+                    inv.invoice_number: inv.id
+                    for inv in PurchaseInvoice.objects.filter(
+                        tenant=request.tenant, supplier=selected_account
+                    ).order_by('id').only('id', 'invoice_number')
+                }
 
                 if start_date and opening_balance != 0:
                     ledger_entries.append({
+                        'id': None,
                         'date': start_date,
+                        'date_iso': start_date,
                         'transaction_type': 'Opening Balance',
                         'reference_number': '-',
                         'debit': 0,
                         'credit': 0,
                         'balance': opening_balance,
-                        'remarks': 'Brought Forward'
+                        'remarks': 'Brought Forward',
+                        'payment_id': None,
+                        'edit_url': None,
                     })
 
                 for entry in entries:
                     running_balance += entry.credit - entry.debit
+                    payment_id = None
+                    edit_url = None
+                    if entry.transaction_type == 'Payment':
+                        payment_id = _match_payment_for_ledger_entry(
+                            entry, payment_lookup, consumed_payment_ids, 'debit'
+                        )
+                    elif entry.transaction_type == 'Purchase' and entry.reference_number:
+                        inv_id = purchase_id_by_inv.get(entry.reference_number)
+                        if inv_id:
+                            edit_url = reverse('purchase_edit', args=[inv_id])
+
                     ledger_entries.append({
+                        'id': entry.id,
                         'date': entry.date,
+                        'date_iso': entry.date.strftime('%Y-%m-%d') if entry.date else '',
                         'transaction_type': entry.transaction_type,
                         'reference_number': entry.reference_number,
                         'debit': entry.debit,
                         'credit': entry.credit,
                         'balance': running_balance,
                         'remarks': entry.remarks,
-                        'is_adjusted': getattr(entry, 'is_adjusted', False)
+                        'is_adjusted': getattr(entry, 'is_adjusted', False),
+                        'payment_id': payment_id,
+                        'edit_url': edit_url,
                     })
 
         return render(request, self.template_name, {
@@ -165,59 +321,102 @@ class SupplierLedgerView(View):
         })
 
     def post(self, request):
+        jv_id = (request.POST.get('jv_id') or '').strip()
         account_id = request.POST.get('account_id')
         entry_date = request.POST.get('date')
         entry_type = request.POST.get('entry_type')
         amount = request.POST.get('amount')
         reference_number = request.POST.get('reference_number')
         remarks = request.POST.get('remarks')
+        start_date = (request.POST.get('start_date') or '').strip()
+        end_date = (request.POST.get('end_date') or '').strip()
+
+        def _ledger_redirect_url():
+            params = {'account_id': account_id}
+            if start_date:
+                params['start_date'] = start_date
+            if end_date:
+                params['end_date'] = end_date
+            return f"{reverse('supplier_ledger')}?{urlencode(params)}"
 
         if not account_id or not entry_date or not amount or not entry_type:
             messages.error(request, "Missing required fields for JV entry.")
-            return redirect('supplier_ledger')
+            return redirect(_ledger_redirect_url() if account_id else 'supplier_ledger')
 
         try:
-            debit_val = 0.00
-            credit_val = 0.00
-            if entry_type == 'Debit':
-                debit_val = float(amount)
+            amount_dec = Decimal(str(amount))
+            if amount_dec <= 0:
+                raise ValueError("Amount must be greater than zero.")
+            debit_val = amount_dec if entry_type == 'Debit' else Decimal('0.00')
+            credit_val = amount_dec if entry_type != 'Debit' else Decimal('0.00')
+
+            parsed_type, parsed_id = _parse_ledger_account_id(account_id)
+
+            if parsed_type == 'customer':
+                customer = get_object_or_404(Customer, id=parsed_id, tenant=request.tenant)
+                if jv_id:
+                    entry = get_object_or_404(
+                        CustomerLedger,
+                        id=jv_id,
+                        tenant=request.tenant,
+                        customer=customer,
+                        transaction_type='JV',
+                    )
+                    entry.date = entry_date
+                    entry.reference_number = reference_number or ''
+                    entry.debit = debit_val
+                    entry.credit = credit_val
+                    entry.remarks = remarks or ''
+                    entry.save(update_fields=['date', 'reference_number', 'debit', 'credit', 'remarks'])
+                    messages.success(request, f"Journal Voucher (JV) entry updated successfully for customer {customer.name}!")
+                else:
+                    CustomerLedger.objects.create(
+                        tenant=request.tenant,
+                        customer=customer,
+                        date=entry_date,
+                        transaction_type='JV',
+                        reference_number=reference_number or '',
+                        debit=debit_val,
+                        credit=credit_val,
+                        remarks=remarks or ''
+                    )
+                    messages.success(request, f"Journal Voucher (JV) entry of Rs. {amount} added successfully for customer {customer.name}!")
+            elif parsed_type == 'supplier':
+                supplier = get_object_or_404(Supplier, id=parsed_id, tenant=request.tenant)
+                if jv_id:
+                    entry = get_object_or_404(
+                        SupplierLedger,
+                        id=jv_id,
+                        tenant=request.tenant,
+                        supplier=supplier,
+                        transaction_type='JV',
+                    )
+                    entry.date = entry_date
+                    entry.reference_number = reference_number or ''
+                    entry.debit = debit_val
+                    entry.credit = credit_val
+                    entry.remarks = remarks or ''
+                    entry.save(update_fields=['date', 'reference_number', 'debit', 'credit', 'remarks'])
+                    messages.success(request, f"Journal Voucher (JV) entry updated successfully for supplier {supplier.name}!")
+                else:
+                    SupplierLedger.objects.create(
+                        tenant=request.tenant,
+                        supplier=supplier,
+                        date=entry_date,
+                        transaction_type='JV',
+                        reference_number=reference_number or '',
+                        debit=debit_val,
+                        credit=credit_val,
+                        remarks=remarks or ''
+                    )
+                    messages.success(request, f"Journal Voucher (JV) entry of Rs. {amount} added successfully for supplier {supplier.name}!")
             else:
-                credit_val = float(amount)
-
-            account_id_lower = str(account_id).lower().strip()
-
-            if account_id_lower.startswith('customer_') or account_id_lower.startswith('customer:') or account_id_lower.startswith('customer-'):
-                customer_id = account_id_lower.replace('customer_', '').replace('customer:', '').replace('customer-', '')
-                customer = get_object_or_404(Customer, id=customer_id, tenant=request.tenant)
-                CustomerLedger.objects.create(
-                    tenant=request.tenant,
-                    customer=customer,
-                    date=entry_date,
-                    transaction_type='JV',
-                    reference_number=reference_number or '',
-                    debit=debit_val,
-                    credit=credit_val,
-                    remarks=remarks or ''
-                )
-                messages.success(request, f"Journal Voucher (JV) entry of Rs. {amount} added successfully for customer {customer.name}!")
-            elif account_id_lower.startswith('supplier_') or account_id_lower.startswith('supplier:') or account_id_lower.startswith('supplier-'):
-                supplier_id = account_id_lower.replace('supplier_', '').replace('supplier:', '').replace('supplier-', '')
-                supplier = get_object_or_404(Supplier, id=supplier_id, tenant=request.tenant)
-                SupplierLedger.objects.create(
-                    tenant=request.tenant,
-                    supplier=supplier,
-                    date=entry_date,
-                    transaction_type='JV',
-                    reference_number=reference_number or '',
-                    debit=debit_val,
-                    credit=credit_val,
-                    remarks=remarks or ''
-                )
-                messages.success(request, f"Journal Voucher (JV) entry of Rs. {amount} added successfully for supplier {supplier.name}!")
+                messages.error(request, "Invalid account selected for JV entry.")
+                return redirect('supplier_ledger')
         except Exception as e:
             messages.error(request, f"Failed to save JV entry: {str(e)}")
             
-        return redirect(f'/accounting/supplier-ledger/?account_id={account_id}')
+        return redirect(_ledger_redirect_url())
 
 class SupplierPaymentView(View):
     template_name = 'accounting/supplier_payment.html'
@@ -237,32 +436,40 @@ class SupplierPaymentView(View):
             with transaction.atomic():
                 supplier = get_object_or_404(Supplier, id=data['supplier_id'], tenant=request.tenant)
                 payment_id = data.get('payment_id')
-                
-                payment = None
-                if payment_id:
-                    payment = get_object_or_404(SupplierPayment, id=payment_id, tenant=request.tenant)
-                    # Revert previous adjustments
-                    if payment.payment_details and 'adjusted_invoices' in payment.payment_details:
-                        for adj in payment.payment_details['adjusted_invoices']:
-                            try:
-                                inv = PurchaseInvoice.objects.get(id=adj['id'], tenant=request.tenant)
-                                inv.paid_amount = float(inv.paid_amount) - float(adj['amount'])
-                                inv.save()
-                            except PurchaseInvoice.DoesNotExist:
-                                pass
-                    # Delete old ledger
-                    ref = payment.reference_number or f"PAY-{payment.id}"
-                    SupplierLedger.objects.filter(
-                        tenant=request.tenant, supplier=supplier, transaction_type='Payment', reference_number=ref
-                    ).delete()
-                
+                payment_amount = Decimal(str(data['amount']))
+                if payment_amount <= 0:
+                    return JsonResponse({'success': False, 'error': 'Payment amount must be greater than zero.'}, status=400)
+
                 adjusted_invoices = data.get('adjusted_invoices', [])
-                payment_details = data.get('payment_details', {})
+                total_allocated = sum(Decimal(str(adj.get('amount') or 0)) for adj in adjusted_invoices)
+                if total_allocated > payment_amount:
+                    return JsonResponse({'success': False, 'error': 'Allocated amount cannot exceed total payment amount.'}, status=400)
+
+                payment = None
+                ledger_entry = None
+                if payment_id:
+                    payment = get_object_or_404(SupplierPayment.objects.select_for_update(), id=payment_id, tenant=request.tenant)
+                    old_ref = payment.reference_number or f"PAY-{payment.id}"
+                    ledger_entry = _find_matching_payment_ledger_entry(
+                        SupplierLedger,
+                        {'tenant': request.tenant, 'supplier': payment.supplier},
+                        old_ref,
+                        payment.payment_date,
+                        payment.amount,
+                        'debit',
+                    )
+                    if payment.payment_details and 'adjusted_invoices' in payment.payment_details:
+                        _apply_invoice_payment_allocations(
+                            PurchaseInvoice, request.tenant, payment.payment_details['adjusted_invoices'], direction=-1
+                        )
+
+                payment_details = dict(data.get('payment_details') or {})
                 payment_details['adjusted_invoices'] = adjusted_invoices
 
                 if payment:
+                    payment.supplier = supplier
                     payment.payment_date = data['payment_date']
-                    payment.amount = data['amount']
+                    payment.amount = payment_amount
                     payment.payment_mode = data['payment_mode']
                     payment.reference_number = data.get('reference_number', '')
                     payment.payment_details = payment_details
@@ -273,35 +480,42 @@ class SupplierPaymentView(View):
                         tenant=request.tenant,
                         supplier=supplier,
                         payment_date=data['payment_date'],
-                        amount=data['amount'],
+                        amount=payment_amount,
                         payment_mode=data['payment_mode'],
                         reference_number=data.get('reference_number', ''),
                         payment_details=payment_details,
                         remarks=data.get('remarks', '')
                     )
 
-                # Process adjustments
-                for adj in adjusted_invoices:
-                    inv = PurchaseInvoice.objects.get(id=adj['id'], tenant=request.tenant)
-                    adj_amt = float(adj['amount'])
-                    inv.paid_amount = float(inv.paid_amount) + adj_amt
-                    inv.save()
+                _apply_invoice_payment_allocations(PurchaseInvoice, request.tenant, adjusted_invoices, direction=1)
 
-                SupplierLedger.objects.create(
-                    tenant=request.tenant,
-                    supplier=supplier,
-                    date=data['payment_date'],
-                    transaction_type='Payment',
-                    reference_number=payment.reference_number or f"PAY-{payment.id}",
-                    debit=data['amount'],
-                    credit=0,
-                    is_adjusted=len(adjusted_invoices) > 0,
-                    remarks=f"Payment via {data['payment_mode']}"
-                )
+                new_ref = payment.reference_number or f"PAY-{payment.id}"
+                new_remarks = (data.get('remarks') or '').strip() or f"Payment via {data['payment_mode']}"
+                if ledger_entry:
+                    ledger_entry.supplier = supplier
+                    ledger_entry.date = data['payment_date']
+                    ledger_entry.reference_number = new_ref
+                    ledger_entry.debit = payment_amount
+                    ledger_entry.credit = Decimal('0.00')
+                    ledger_entry.is_adjusted = len(adjusted_invoices) > 0
+                    ledger_entry.remarks = new_remarks
+                    ledger_entry.save(update_fields=['supplier', 'date', 'reference_number', 'debit', 'credit', 'is_adjusted', 'remarks'])
+                else:
+                    SupplierLedger.objects.create(
+                        tenant=request.tenant,
+                        supplier=supplier,
+                        date=data['payment_date'],
+                        transaction_type='Payment',
+                        reference_number=new_ref,
+                        debit=payment_amount,
+                        credit=0,
+                        is_adjusted=len(adjusted_invoices) > 0,
+                        remarks=new_remarks,
+                    )
 
-            return JsonResponse({'success': True})
+            return JsonResponse({'success': True, 'payment_id': payment.id})
         except Exception as e:
-            return JsonResponse({'success': False, 'error': str(e)})
+            return JsonResponse({'success': False, 'error': str(e)}, status=400)
 
 class SupplierCreditBillsView(View):
     def get(self, request):
@@ -495,26 +709,24 @@ class DeleteSupplierPaymentView(View):
     def post(self, request, pk):
         try:
             with transaction.atomic():
-                payment = get_object_or_404(SupplierPayment, id=pk, tenant=request.tenant)
+                payment = get_object_or_404(SupplierPayment.objects.select_for_update(), id=pk, tenant=request.tenant)
                 
-                # Revert adjustments if they exist
                 if payment.payment_details and 'adjusted_invoices' in payment.payment_details:
-                    for adj in payment.payment_details['adjusted_invoices']:
-                        try:
-                            inv = PurchaseInvoice.objects.get(id=adj['id'], tenant=request.tenant)
-                            inv.paid_amount = float(inv.paid_amount) - float(adj['amount'])
-                            inv.save()
-                        except PurchaseInvoice.DoesNotExist:
-                            pass
+                    _apply_invoice_payment_allocations(
+                        PurchaseInvoice, request.tenant, payment.payment_details['adjusted_invoices'], direction=-1
+                    )
                 
-                # Find and delete the ledger entry
                 ref = payment.reference_number or f"PAY-{payment.id}"
-                SupplierLedger.objects.filter(
-                    tenant=request.tenant,
-                    supplier=payment.supplier,
-                    transaction_type='Payment',
-                    reference_number=ref
-                ).delete()
+                ledger_entry = _find_matching_payment_ledger_entry(
+                    SupplierLedger,
+                    {'tenant': request.tenant, 'supplier': payment.supplier},
+                    ref,
+                    payment.payment_date,
+                    payment.amount,
+                    'debit',
+                )
+                if ledger_entry:
+                    ledger_entry.delete()
                 
                 payment.delete()
                 return JsonResponse({'success': True})
@@ -593,32 +805,40 @@ class CustomerPaymentView(View):
             with transaction.atomic():
                 customer = get_object_or_404(Customer, id=data['customer_id'], tenant=request.tenant)
                 payment_id = data.get('payment_id')
-                
-                payment = None
-                if payment_id:
-                    payment = get_object_or_404(CustomerPayment, id=payment_id, tenant=request.tenant)
-                    # Revert previous adjustments
-                    if payment.payment_details and 'adjusted_invoices' in payment.payment_details:
-                        for adj in payment.payment_details['adjusted_invoices']:
-                            try:
-                                inv = SaleInvoice.objects.get(id=adj['id'], tenant=request.tenant)
-                                inv.paid_amount = float(inv.paid_amount) - float(adj['amount'])
-                                inv.save()
-                            except SaleInvoice.DoesNotExist:
-                                pass
-                    # Delete old ledger
-                    ref = payment.reference_number or f"PAY-{payment.id}"
-                    CustomerLedger.objects.filter(
-                        tenant=request.tenant, customer=customer, transaction_type='Payment', reference_number=ref
-                    ).delete()
-                
+                payment_amount = Decimal(str(data['amount']))
+                if payment_amount <= 0:
+                    return JsonResponse({'success': False, 'error': 'Payment amount must be greater than zero.'}, status=400)
+
                 adjusted_invoices = data.get('adjusted_invoices', [])
-                payment_details = data.get('payment_details', {})
+                total_allocated = sum(Decimal(str(adj.get('amount') or 0)) for adj in adjusted_invoices)
+                if total_allocated > payment_amount:
+                    return JsonResponse({'success': False, 'error': 'Allocated amount cannot exceed total payment amount.'}, status=400)
+
+                payment = None
+                ledger_entry = None
+                if payment_id:
+                    payment = get_object_or_404(CustomerPayment.objects.select_for_update(), id=payment_id, tenant=request.tenant)
+                    old_ref = payment.reference_number or f"PAY-{payment.id}"
+                    ledger_entry = _find_matching_payment_ledger_entry(
+                        CustomerLedger,
+                        {'tenant': request.tenant, 'customer': payment.customer},
+                        old_ref,
+                        payment.payment_date,
+                        payment.amount,
+                        'credit',
+                    )
+                    if payment.payment_details and 'adjusted_invoices' in payment.payment_details:
+                        _apply_invoice_payment_allocations(
+                            SaleInvoice, request.tenant, payment.payment_details['adjusted_invoices'], direction=-1
+                        )
+
+                payment_details = dict(data.get('payment_details') or {})
                 payment_details['adjusted_invoices'] = adjusted_invoices
 
                 if payment:
+                    payment.customer = customer
                     payment.payment_date = data['payment_date']
-                    payment.amount = data['amount']
+                    payment.amount = payment_amount
                     payment.payment_mode = data['payment_mode']
                     payment.reference_number = data.get('reference_number', '')
                     payment.payment_details = payment_details
@@ -629,63 +849,64 @@ class CustomerPaymentView(View):
                         tenant=request.tenant,
                         customer=customer,
                         payment_date=data['payment_date'],
-                        amount=data['amount'],
+                        amount=payment_amount,
                         payment_mode=data['payment_mode'],
                         reference_number=data.get('reference_number', ''),
                         payment_details=payment_details,
                         remarks=data.get('remarks', '')
                     )
 
-                # Process adjustments
-                from easypharma.models.sales import SaleInvoice
-                for adj in adjusted_invoices:
-                    inv = SaleInvoice.objects.get(id=adj['id'], tenant=request.tenant)
-                    adj_amt = float(adj['amount'])
-                    inv.paid_amount = float(inv.paid_amount) + adj_amt
-                    inv.save()
+                _apply_invoice_payment_allocations(SaleInvoice, request.tenant, adjusted_invoices, direction=1)
 
-                CustomerLedger.objects.create(
-                    tenant=request.tenant,
-                    customer=customer,
-                    date=data['payment_date'],
-                    transaction_type='Payment',
-                    reference_number=payment.reference_number or f"PAY-{payment.id}",
-                    debit=0,
-                    credit=data['amount'],
-                    remarks=data.get('remarks', f"Payment received via {data['payment_mode']}")
-                )
+                new_ref = payment.reference_number or f"PAY-{payment.id}"
+                new_remarks = (data.get('remarks') or '').strip() or f"Payment received via {data['payment_mode']}"
+                if ledger_entry:
+                    ledger_entry.customer = customer
+                    ledger_entry.date = data['payment_date']
+                    ledger_entry.reference_number = new_ref
+                    ledger_entry.debit = Decimal('0.00')
+                    ledger_entry.credit = payment_amount
+                    ledger_entry.remarks = new_remarks
+                    ledger_entry.save(update_fields=['customer', 'date', 'reference_number', 'debit', 'credit', 'remarks'])
+                else:
+                    CustomerLedger.objects.create(
+                        tenant=request.tenant,
+                        customer=customer,
+                        date=data['payment_date'],
+                        transaction_type='Payment',
+                        reference_number=new_ref,
+                        debit=0,
+                        credit=payment_amount,
+                        remarks=new_remarks,
+                    )
 
             return JsonResponse({'success': True, 'payment_id': payment.id})
         except Exception as e:
-            return JsonResponse({'success': False, 'error': str(e)})
+            return JsonResponse({'success': False, 'error': str(e)}, status=400)
 
 
 class DeleteCustomerPaymentView(View):
     def post(self, request, pk):
-        payment = get_object_or_404(CustomerPayment, id=pk, tenant=request.tenant)
         try:
             with transaction.atomic():
-                from easypharma.models.sales import SaleInvoice
-                # Revert adjustments
+                payment = get_object_or_404(CustomerPayment.objects.select_for_update(), id=pk, tenant=request.tenant)
                 if payment.payment_details and 'adjusted_invoices' in payment.payment_details:
-                    for adj in payment.payment_details['adjusted_invoices']:
-                        try:
-                            inv = SaleInvoice.objects.get(id=adj['id'], tenant=request.tenant)
-                            inv.paid_amount = float(inv.paid_amount) - float(adj['amount'])
-                            inv.save()
-                        except SaleInvoice.DoesNotExist:
-                            pass
+                    _apply_invoice_payment_allocations(
+                        SaleInvoice, request.tenant, payment.payment_details['adjusted_invoices'], direction=-1
+                    )
                 
-                # Delete corresponding CustomerLedger entries
                 ref_num = payment.reference_number or f"PAY-{payment.id}"
-                CustomerLedger.objects.filter(
-                    tenant=request.tenant,
-                    customer=payment.customer,
-                    transaction_type='Payment',
-                    reference_number=ref_num
-                ).delete()
+                ledger_entry = _find_matching_payment_ledger_entry(
+                    CustomerLedger,
+                    {'tenant': request.tenant, 'customer': payment.customer},
+                    ref_num,
+                    payment.payment_date,
+                    payment.amount,
+                    'credit',
+                )
+                if ledger_entry:
+                    ledger_entry.delete()
 
-                # Delete the payment itself
                 payment.delete()
             return JsonResponse({'success': True})
         except Exception as e:
@@ -747,6 +968,91 @@ class PrintCustomerPaymentReceiptView(LoginRequiredMixin, View):
             'payment': payment,
             'ps': ps,
             'adjusted_invoices': adjusted_invoices,
+        })
+
+
+class LedgerPaymentDetailAPIView(LoginRequiredMixin, View):
+    """Return payment fields plus editable credit bills (re-adding this payment's allocations)."""
+
+    def get(self, request, account_type, pk):
+        account_type = (account_type or '').strip().lower()
+        if account_type == 'supplier':
+            payment = get_object_or_404(
+                SupplierPayment.objects.select_related('supplier'),
+                id=pk,
+                tenant=request.tenant,
+            )
+            party_field = 'supplier'
+            party = payment.supplier
+            invoice_model = PurchaseInvoice
+            date_field = 'purchase_date'
+            order_fields = ('purchase_date', 'id')
+        elif account_type == 'customer':
+            payment = get_object_or_404(
+                CustomerPayment.objects.select_related('customer'),
+                id=pk,
+                tenant=request.tenant,
+            )
+            party_field = 'customer'
+            party = payment.customer
+            invoice_model = SaleInvoice
+            date_field = 'created_at'
+            order_fields = ('created_at', 'id')
+        else:
+            return JsonResponse({'success': False, 'error': 'Invalid account type'}, status=400)
+
+        payment_details = payment.payment_details or {}
+        prior_allocations = {}
+        for adj in payment_details.get('adjusted_invoices', []) or []:
+            try:
+                inv_id = int(adj['id'])
+                prior_allocations[inv_id] = prior_allocations.get(inv_id, Decimal('0.00')) + Decimal(str(adj.get('amount') or 0))
+            except (KeyError, TypeError, ValueError):
+                continue
+
+        bill_filter = Q(payment_mode='Credit', total_amount__gt=F('paid_amount'))
+        if prior_allocations:
+            bill_filter |= Q(id__in=list(prior_allocations.keys()))
+
+        invoices = invoice_model.objects.filter(
+            tenant=request.tenant,
+            **{party_field: party},
+        ).filter(bill_filter).order_by(*order_fields)
+
+        credit_bills = []
+        for inv in invoices:
+            inv_total = Decimal(str(inv.total_amount or 0))
+            inv_paid = Decimal(str(inv.paid_amount or 0))
+            prior_amt = prior_allocations.get(inv.id, Decimal('0.00'))
+            effective_paid = max(Decimal('0.00'), inv_paid - prior_amt)
+            editable_balance = max(Decimal('0.00'), inv_total - effective_paid)
+            dt = getattr(inv, date_field, None)
+            credit_bills.append({
+                'id': inv.id,
+                'invoice_number': inv.invoice_number,
+                'date': dt.strftime('%Y-%m-%d') if dt else '',
+                'total_amount': float(inv_total),
+                'paid_amount': float(effective_paid),
+                'balance': float(editable_balance),
+                'allocated_amount': float(prior_amt),
+            })
+
+        return JsonResponse({
+            'success': True,
+            'payment': {
+                'id': payment.id,
+                'account_type': account_type,
+                'party_id': party.id,
+                'party_name': party.name,
+                'payment_date': payment.payment_date.strftime('%Y-%m-%d') if payment.payment_date else '',
+                'amount': float(payment.amount),
+                'payment_mode': payment.payment_mode,
+                'reference_number': payment.reference_number or '',
+                'remarks': payment.remarks or '',
+                'payment_details': payment_details,
+                'save_url': reverse('supplier_payment' if account_type == 'supplier' else 'customer_payment'),
+            },
+            'credit_bills': credit_bills,
         })
 
 

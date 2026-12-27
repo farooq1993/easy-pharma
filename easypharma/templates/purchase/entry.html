@@ -132,7 +132,6 @@
                                 style="text-transform:uppercase; letter-spacing:0.05em;"
                                 oninput="this.value=this.value.replace(/[^A-Za-z0-9]/g,'').toUpperCase()"
                                 onpaste="setTimeout(()=>{ this.value=this.value.replace(/[^A-Za-z0-9]/g,'').toUpperCase(); },0)">
-                            <div id="batchSuggestions" class="batch-suggestions"></div>
                         </div>
                         <!-- Expiry -->
                         <div>
@@ -918,6 +917,6 @@
 })();
 </script>
 <script src="{% static 'js/localforage.min.js' %}"></script>
-<script src="{% static 'js/purchase/purchase_entry.js' %}?v=2.2.1"></script>
+<script src="{% static 'js/purchase/purchase_entry.js' %}?v=2.2.4"></script>
 <script src="{% static 'js/purchase/purchase.js' %}?v=2.2.0"></script>
 {% endblock %}

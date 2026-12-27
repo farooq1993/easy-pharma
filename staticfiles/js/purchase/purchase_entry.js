@@ -9,12 +9,127 @@
 window.items = [];
 window.selectedProduct = null;
 window.currentBatchHistory = [];
+window._autoFilledBatchKey = null;
 window.searchSelectedIndex = -1;
 window.batchSelectedIndex = -1;
 window.availableCreditNotes = [];
 window.pendingCsvData = null;
 window.pendingMissingProducts = [];
 window.__isPurchaseSubmitting = false;
+window.__purchaseManualRoundOff = false;
+
+function parsePurchaseDateParts(value) {
+    if (!value) return null;
+    const text = String(value).trim();
+    if (!text) return null;
+
+    let year, month, day;
+    const isoMatch = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s].*)?$/);
+    if (isoMatch) {
+        year = Number(isoMatch[1]);
+        month = Number(isoMatch[2]);
+        day = Number(isoMatch[3]);
+    } else {
+        const cleaned = text.replace(/[\/.\s_]+/g, '-');
+        const sepMatch = cleaned.match(/^(\d{1,2})-(\d{1,2})-(\d{2}|\d{4})$/);
+        if (sepMatch) {
+            day = Number(sepMatch[1]);
+            month = Number(sepMatch[2]);
+            let yNum = Number(sepMatch[3]);
+            if (sepMatch[3].length === 2) {
+                yNum = Math.floor(new Date().getFullYear() / 100) * 100 + yNum;
+            }
+            year = yNum;
+        } else {
+            const digits = cleaned.replace(/\D/g, '');
+            if (digits.length === 6) {
+                day = Number(digits.slice(0, 2));
+                month = Number(digits.slice(2, 4));
+                year = Math.floor(new Date().getFullYear() / 100) * 100 + Number(digits.slice(4, 6));
+            } else if (digits.length === 8) {
+                day = Number(digits.slice(0, 2));
+                month = Number(digits.slice(2, 4));
+                year = Number(digits.slice(4, 8));
+            } else {
+                return null;
+            }
+        }
+    }
+
+    if (!year || month < 1 || month > 12 || day < 1 || day > 31) return null;
+    if (year < 2000 || year > 2100) return null;
+    const date = new Date(year, month - 1, day);
+    if (
+        date.getFullYear() !== year ||
+        date.getMonth() !== month - 1 ||
+        date.getDate() !== day
+    ) return null;
+
+    const dd = String(day).padStart(2, '0');
+    const mm = String(month).padStart(2, '0');
+    const yyyy = String(year);
+    return {
+        iso: `${yyyy}-${mm}-${dd}`,
+        display: `${dd}-${mm}-${yyyy}`,
+    };
+}
+
+function formatPurchaseDateDisplay(value) {
+    if (!value) return '';
+    const parsed = parsePurchaseDateParts(value);
+    if (parsed) return parsed.display;
+    return String(value).trim();
+}
+
+function normalizePurchaseDate(value) {
+    const parsed = parsePurchaseDateParts(value);
+    return parsed ? parsed.iso : '';
+}
+
+function finalizePurchaseDateInput(input, showErrorToast = false) {
+    if (!input) return true;
+    const raw = input.value.trim();
+    if (!raw) {
+        input.classList.remove('is-invalid');
+        return true;
+    }
+    const parsed = parsePurchaseDateParts(raw);
+    if (parsed) {
+        input.value = parsed.display;
+        input.classList.remove('is-invalid');
+        return true;
+    }
+    input.classList.add('is-invalid');
+    if (showErrorToast && typeof showToast === 'function') {
+        showToast('Enter a valid date (e.g. 25-12-26 or 25-12-2026)', 'error');
+    }
+    return false;
+}
+
+function attachPurchaseDateFormatter(input) {
+    if (!input) return;
+    input.addEventListener('input', () => {
+        input.classList.remove('is-invalid');
+        const raw = input.value.trim();
+        if (/^\d{4}-\d{2}-\d{2}/.test(raw)) {
+            input.value = formatPurchaseDateDisplay(raw);
+            return;
+        }
+        const digits = raw.replace(/\D/g, '').slice(0, 8);
+        if (digits.length <= 2) input.value = digits;
+        else if (digits.length <= 4) input.value = `${digits.slice(0, 2)}-${digits.slice(2)}`;
+        else input.value = `${digits.slice(0, 2)}-${digits.slice(2, 4)}-${digits.slice(4)}`;
+    });
+    input.addEventListener('blur', () => {
+        finalizePurchaseDateInput(input, false);
+    });
+    input.addEventListener('change', () => {
+        finalizePurchaseDateInput(input, false);
+    });
+}
+window.parsePurchaseDateParts = parsePurchaseDateParts;
+window.formatPurchaseDateDisplay = formatPurchaseDateDisplay;
+window.normalizePurchaseDate = normalizePurchaseDate;
 
 function getCookie(name) {
     let cookieValue = null;
@@ -540,17 +655,19 @@ function calculateDiscount(changed) {
         document.getElementById('summaryDiscountPerc').value = discPerc.toFixed(2);
     }
 
+    calculateDiscountStateReset();
     calculateSummary();
+}
+function calculateDiscountStateReset() {
+    window.__purchaseManualRoundOff = false;
 }
 window.calculateDiscount = calculateDiscount;
 
-function calculateSummary() {
+function calculateSummary(options = {}) {
     const roundOffInput = document.getElementById('summaryRoundOff');
     const safeMoney = (value) => Number(Math.round((Number(value) || 0) * 100) / 100);
     const toCents = (value) => Math.round((Number(value) || 0) * 100);
     const sumMoney = (values) => values.reduce((total, value) => total + toCents(value), 0) / 100;
-
-    const manualRoundOff = roundOffInput ? (parseFloat(roundOffInput.value) || 0) : 0;
 
     const originalSub = items.reduce((s, i) => {
         const qty = parseFloat(i.quantity) || 0;
@@ -614,14 +731,27 @@ function calculateSummary() {
         gstDiv.innerHTML = html;
     }
 
-    const grandRaw = safeMoney(effectiveSub + effectiveTax + manualRoundOff);
-    const grandRounded = safeMoney(grandRaw);
+    const netBeforeRound = safeMoney(effectiveSub + effectiveTax);
+    const preserveInput = Boolean(options.preserveRoundOffInput);
+    let roundOff = 0;
+    let grandRounded = netBeforeRound;
+
+    if (window.__purchaseManualRoundOff && roundOffInput) {
+        const manualVal = parseFloat(roundOffInput.value);
+        roundOff = Number.isFinite(manualVal) ? safeMoney(manualVal) : 0;
+        grandRounded = safeMoney(netBeforeRound + roundOff);
+    } else {
+        grandRounded = items.length === 0 ? 0 : Math.round(netBeforeRound);
+        roundOff = items.length === 0 ? 0 : safeMoney(grandRounded - netBeforeRound);
+        if (roundOffInput && !preserveInput) {
+            roundOffInput.value = roundOff.toFixed(2);
+        }
+    }
 
     document.getElementById('summarySubTotal').innerHTML = `₹${Number(originalSub).toFixed(2)}`;
     document.getElementById('summaryTax').innerHTML = `₹${Number(effectiveTax).toFixed(2)}`;
     document.getElementById('summaryGrandTotal').innerHTML = `₹${grandRounded.toFixed(2)}`;
 
-    const roundOff = safeMoney(grandRounded - (effectiveSub + effectiveTax));
     const roundOffRow = document.getElementById('roundOffRow');
     if (roundOffRow) {
         roundOffRow.style.display = 'flex';
@@ -656,10 +786,9 @@ async function addItem() {
 
     if (!batch) { showToast('Batch number required', 'error'); return; }
 
-    const schedName = selectedProduct && selectedProduct.schedule_name ? selectedProduct.schedule_name.toUpperCase().trim() : '';
-    const isExpiryExempt = schedName === 'AYURVEDIC' || schedName === 'GENERAL';
+    const expiryExempt = isExpiryExemptProduct(selectedProduct);
     if (!expiry) {
-        if (isExpiryExempt) {
+        if (expiryExempt) {
             expiry = '2099-12';
         } else {
             showToast('Expiry required', 'error');
@@ -688,6 +817,7 @@ async function addItem() {
         product_id: selectedProduct.id, 
         name: selectedProduct.name, 
         packing: selectedProduct.packing || '',
+        product_type_name: selectedProduct.product_type_name || '',
         schedule_name: selectedProduct.schedule_name || '',
         batch_number: batch, 
         expiry_date: expiry + "-01", 
@@ -735,13 +865,17 @@ function resetAddForm() {
     document.getElementById('itemMrp').value = '';
     document.getElementById('productInfo').style.display = 'none';
     document.getElementById('unitPreview').innerHTML = '';
+    updateExpiryRequirement(null);
     selectedProduct = null;
     document.getElementById('productSearch').value = '';
     document.getElementById('itemTax').value = '0';
     hideInlinePrevPurchases();
+    window._autoFilledBatchKey = null;
     const suggestionsDiv = document.getElementById('batchSuggestions');
-    suggestionsDiv.innerHTML = '';
-    suggestionsDiv.classList.remove('show');
+    if (suggestionsDiv) {
+        suggestionsDiv.innerHTML = '';
+        suggestionsDiv.classList.remove('show');
+    }
     currentBatchHistory = [];
     const totalDisp = document.getElementById('itemTotalDisplay');
     if (totalDisp) { totalDisp.textContent = '₹0.00'; totalDisp.style.borderColor='#22c55e'; totalDisp.style.color='#1a7a4a'; }
@@ -750,6 +884,7 @@ function resetAddForm() {
 window.resetAddForm = resetAddForm;
 
 function renderTable() {
+    window.__purchaseManualRoundOff = false;
     const tbody = document.getElementById('itemsTbody');
     document.getElementById('itemCount').innerText = `${items.length} item${items.length !== 1 ? 's' : ''}`;
     if (items.length === 0) {
@@ -796,85 +931,113 @@ function removeItem(index) {
 }
 window.removeItem = removeItem;
 
+function isExpiryExemptProduct(product) {
+    const typeName = String(product?.product_type_name || product?.type_name || '').trim().toUpperCase();
+    const scheduleName = String(product?.schedule_name || '').trim().toUpperCase();
+    return ['GENERAL', 'SURGICAL', 'AYURVEDIC'].includes(typeName) ||
+        ['GENERAL', 'AYURVEDIC'].includes(scheduleName);
+}
+
+function updateExpiryRequirement(product) {
+    const requiredMark = document.getElementById('expiryRequiredMark');
+    if (requiredMark) requiredMark.classList.toggle('d-none', isExpiryExemptProduct(product));
+}
+
 /**
  * ══════════════════════════════════════════════════════════════════════
  * 7. BATCH & PREVIOUS PURCHASES ENGINE
  * ══════════════════════════════════════════════════════════════════════
  */
+function ensureExpiryYearOption(selectEl, yearStr) {
+    if (!selectEl || !yearStr) return;
+    const target = String(yearStr);
+    const exists = Array.from(selectEl.options).some(opt => opt.value === target);
+    if (!exists) {
+        selectEl.add(new Option(target, target));
+    }
+}
+
+function applyPreviousBatchMatchIfFound(rawBatch) {
+    if (!selectedProduct || !Array.isArray(currentBatchHistory) || currentBatchHistory.length === 0) {
+        return false;
+    }
+    const batchVal = String(rawBatch || '').trim().toUpperCase();
+    if (!batchVal) {
+        window._autoFilledBatchKey = null;
+        return false;
+    }
+
+    const matched = currentBatchHistory.find(
+        b => String(b.batch_number || '').trim().toUpperCase() === batchVal
+    );
+    if (!matched) {
+        window._autoFilledBatchKey = null;
+        return false;
+    }
+
+    const matchKey = `${selectedProduct.id}:${batchVal}`;
+    if (window._autoFilledBatchKey === matchKey) {
+        return true;
+    }
+    window._autoFilledBatchKey = matchKey;
+
+    if (matched.expiry_date) {
+        const parsed = ExpiryDateHelper.parse(String(matched.expiry_date));
+        const expiryFormat = window.EP_CONFIG?.expiryFormat || 'text';
+        if (parsed) {
+            const isSentinel = parsed.year === 2099 && parsed.month === 12;
+            if (expiryFormat === 'dropdown') {
+                const mSel = document.getElementById('itemExpiryMonth');
+                const ySel = document.getElementById('itemExpiryYear');
+                if (isSentinel) {
+                    if (mSel) mSel.value = '';
+                    if (ySel) ySel.value = '';
+                } else {
+                    ensureExpiryYearOption(ySel, String(parsed.year));
+                    if (mSel) mSel.value = String(parsed.month).padStart(2, '0');
+                    if (ySel) ySel.value = String(parsed.year);
+                }
+            } else {
+                const expInput = document.getElementById('itemExpiryInput');
+                if (expInput) expInput.value = isSentinel ? '' : parsed.display;
+            }
+            const hiddenExp = document.getElementById('itemExpiry');
+            if (hiddenExp) hiddenExp.value = parsed.iso;
+            if (typeof window.syncExpiryHidden === 'function') window.syncExpiryHidden();
+        }
+    }
+
+    const priceEl = document.getElementById('itemPrice');
+    if (priceEl && matched.purchase_price !== undefined && matched.purchase_price !== null && Number(matched.purchase_price) > 0) {
+        priceEl.value = Number(matched.purchase_price).toFixed(2);
+    }
+
+    updateUnitPreview();
+    updateItemTotal();
+    showToast(`Batch ${matched.batch_number} matched — Expiry & Pur Rate filled`, 'success');
+    return true;
+}
+window.applyPreviousBatchMatchIfFound = applyPreviousBatchMatchIfFound;
+
 async function fetchBatchHistory(productId) {
     const suggestionsDiv = document.getElementById('batchSuggestions');
-    suggestionsDiv.innerHTML = '<div class="history-loading"><i class="fas fa-spinner fa-spin"></i> Loading batches...</div>';
-    suggestionsDiv.classList.add('show');
+    if (suggestionsDiv) {
+        suggestionsDiv.innerHTML = '';
+        suggestionsDiv.classList.remove('show');
+    }
     try {
-        const response = await fetch(`/api/products/batch-history/?product_id=${productId}`);
+        const response = await fetch(`/api/products/batch-history/?product_id=${productId}`, { silent: true });
         if (!response.ok) throw new Error('API not ready');
         const data = await response.json();
-        currentBatchHistory = data;
-        renderBatchSuggestions(data);
+        currentBatchHistory = Array.isArray(data) ? data : [];
+        const batchEl = document.getElementById('itemBatch');
+        if (batchEl && batchEl.value.trim()) {
+            applyPreviousBatchMatchIfFound(batchEl.value);
+        }
     } catch (err) {
         console.warn("Batch history API fallback");
         currentBatchHistory = [];
-        renderBatchSuggestions([]);
     }
-}
-
-function renderBatchSuggestions(batches) {
-    const container = document.getElementById('batchSuggestions');
-    batchSelectedIndex = -1;
-    if (!batches || batches.length === 0) {
-        container.innerHTML = '<div class="p-2 text-muted small">No previous batches found. You can type new batch.</div>';
-        return;
-    }
-    container.innerHTML = '';
-    batches.forEach(batch => {
-        const div = document.createElement('div');
-        div.className = 'batch-suggestion-item';
-        const expiryShort = batch.expiry_date ? batch.expiry_date.substring(0,7) : 'N/A';
-        const stockText = (batch.stock_quantity !== undefined && batch.stock_quantity > 0) 
-            ? `<span class="batch-stock-badge"><i class="fas fa-boxes"></i> Stock: ${batch.stock_quantity}</span>` 
-            : '<span class="batch-stock-badge" style="background:#f3f0fa;">Out of stock</span>';
-        div.innerHTML = `<div><strong>${batch.batch_number}</strong> &nbsp; Exp: ${expiryShort} &nbsp; MRP: ₹${batch.mrp?.toFixed(2) || '—'} &nbsp; Cost: ₹${batch.purchase_price?.toFixed(2) || '—'} ${stockText}</div>`;
-        div.onclick = (e) => {
-            e.stopPropagation();
-            document.getElementById('itemBatch').value = batch.batch_number;
-            if (batch.expiry_date) {
-                let exp = batch.expiry_date.substring(0,7);
-                const parts = exp.split('-');
-                if (parts.length === 2) {
-                    const year = parts[0];
-                    const month = parts[1];
-                    const expiryFormat = window.EP_CONFIG?.expiryFormat || 'text';
-                    if (expiryFormat === 'dropdown') {
-                        document.getElementById('itemExpiryMonth').value = month;
-                        document.getElementById('itemExpiryYear').value = year;
-                    } else {
-                        document.getElementById('itemExpiryInput').value = `${month}-${year.slice(-2)}`;
-                    }
-                    document.getElementById('itemExpiry').value = exp;
-                    syncExpiryHidden();
-                }
-            }
-            if (batch.mrp) document.getElementById('itemMrp').value = batch.mrp;
-            if (batch.purchase_price) document.getElementById('itemPrice').value = batch.purchase_price;
-            showToast(`Batch ${batch.batch_number} loaded`, 'success');
-            container.classList.remove('show');
-        };
-        container.appendChild(div);
-    });
-    container.classList.add('show');
-}
-
-function updateBatchSelection() {
-    const container = document.getElementById('batchSuggestions');
-    const items = container.querySelectorAll('.batch-suggestion-item');
-    items.forEach((el, idx) => {
-        if (idx === batchSelectedIndex) {
-            el.classList.add('selected-item');
-            el.scrollIntoView({ block: 'nearest' });
-        } else {
-            el.classList.remove('selected-item');
-        }
-    });
 }
 
 function updateSearchSelection() {
@@ -1006,6 +1169,8 @@ function savePurchaseDraft() {
                 purchase_date: document.getElementById('purchaseDate')?.value || '',
                 discount_percentage: document.getElementById('summaryDiscountPerc')?.value || '0',
                 discount_amount: document.getElementById('summaryDiscount')?.value || '0',
+                round_off: document.getElementById('summaryRoundOff')?.value || '0.00',
+                manual_round_off: Boolean(window.__purchaseManualRoundOff),
                 payment_mode: document.getElementById('summaryPaymentMode')?.value || 'Cash',
                 items: items,
                 is_edit: Boolean(editId),
@@ -1055,6 +1220,11 @@ function restorePurchaseDraft() {
                         document.getElementById('summaryDiscount').value = draft.discount_amount;
                     }
                     renderTable();
+                    if (draft.manual_round_off && draft.round_off !== undefined && document.getElementById('summaryRoundOff')) {
+                        document.getElementById('summaryRoundOff').value = draft.round_off;
+                        window.__purchaseManualRoundOff = true;
+                        calculateSummary();
+                    }
                     showToast(`⚡ Restored unsaved modifications (${items.length} items) from previous session! <button type="button" class="btn btn-sm btn-outline-light ms-2" onclick="resetEditToOriginal()" style="padding:1px 6px;font-size:11px;">Reset to Original</button>`, 'success');
                 }
             }
@@ -1072,7 +1242,7 @@ function restorePurchaseDraft() {
                 document.getElementById('invoiceNumber').value = draft.invoice_number;
             }
             if (draft.purchase_date && document.getElementById('purchaseDate')) {
-                document.getElementById('purchaseDate').value = draft.purchase_date;
+                document.getElementById('purchaseDate').value = formatPurchaseDateDisplay(draft.purchase_date);
             }
             if (draft.discount_percentage && document.getElementById('summaryDiscountPerc')) {
                 document.getElementById('summaryDiscountPerc').value = draft.discount_percentage;
@@ -1087,6 +1257,11 @@ function restorePurchaseDraft() {
                 items = draft.items;
                 renderTable();
             } else {
+                calculateSummary();
+            }
+            if (draft.manual_round_off && draft.round_off !== undefined && document.getElementById('summaryRoundOff')) {
+                document.getElementById('summaryRoundOff').value = draft.round_off;
+                window.__purchaseManualRoundOff = true;
                 calculateSummary();
             }
             showToast('⚡ Restored unsaved purchase from previous session! <button type="button" class="btn btn-sm btn-outline-light ms-2" onclick="clearPurchaseDraftAndReset()" style="padding:1px 6px;font-size:11px;">Clear Draft</button>', 'success');
@@ -1111,7 +1286,7 @@ window.clearPurchaseDraftAndReset = function() {
     if (document.getElementById('summaryDiscount')) document.getElementById('summaryDiscount').value = '0';
     if (document.getElementById('summaryDiscountPerc')) document.getElementById('summaryDiscountPerc').value = '0';
     renderTable();
-    showToast('Draft cleared', 'error');
+    showToast('Draft cleared', 'success');
 };
 
 /**
@@ -1315,9 +1490,22 @@ async function savePurchase() {
     const suppInput = document.getElementById('supplierSearchInput');
     const supplierName = suppInput ? suppInput.value.trim() : '';
     const invNo = document.getElementById('invoiceNumber').value.trim();
+    const purchaseDateInput = document.getElementById('purchaseDate');
+    const purchaseDate = normalizePurchaseDate(purchaseDateInput?.value);
 
     if (!supplier && !supplierName) return showToast('Select or enter supplier', 'error');
     if (!invNo) return showToast('Enter invoice number', 'error');
+    if (!purchaseDate) {
+        if (purchaseDateInput) purchaseDateInput.classList.add('is-invalid');
+        showToast('Enter a valid date (e.g. 25-12-26 or 25-12-2026)', 'error');
+        purchaseDateInput?.focus();
+        purchaseDateInput?.select();
+        return;
+    }
+    if (purchaseDateInput) {
+        purchaseDateInput.value = formatPurchaseDateDisplay(purchaseDate);
+        purchaseDateInput.classList.remove('is-invalid');
+    }
 
     // Prevent saving duplicate invoice
     if (duplicateInvoiceExists) {
@@ -1359,7 +1547,7 @@ async function savePurchase() {
         supplier_id: parsedSupplierId,
         supplier_name: supplierName,
         invoice_number: invNo,
-        purchase_date: document.getElementById('purchaseDate').value,
+        purchase_date: purchaseDate,
         items: items,
         sub_total: parseFloat(document.getElementById('summarySubTotal').innerText.replace(/[^0-9.-]+/g, '')) || 0,
         tax_amount: parseFloat(document.getElementById('summaryTax').innerText.replace(/[^0-9.-]+/g, '')) || 0,
@@ -1515,15 +1703,14 @@ function saveEditItem() {
 
     if (!batch) { showToast('Batch number required', 'error'); return; }
     
-    const schedName = item && item.schedule_name ? item.schedule_name.toUpperCase().trim() : '';
-    const isExpiryExempt = schedName === 'AYURVEDIC' || schedName === 'GENERAL';
-    if ((!em || !ey || ey.length < 4) && !isExpiryExempt) { showToast('Valid expiry required', 'error'); return; }
+    const expiryExempt = isExpiryExemptProduct(item);
+    if ((!em || !ey || ey.length < 4) && !expiryExempt) { showToast('Valid expiry required', 'error'); return; }
     if (isNaN(qty) || qty <= 0) { showToast('Valid quantity required', 'error'); return; }
     if (isNaN(price) || price <= 0) { showToast('Valid cost price required', 'error'); return; }
 
     let expiry_date = '';
     if (!em || !ey) {
-        expiry_date = isExpiryExempt ? '2099-12-01' : '';
+        expiry_date = expiryExempt ? '2099-12-01' : '';
         if (!expiry_date) { showToast('Valid expiry required', 'error'); return; }
     } else {
         expiry_date = `${ey}-${em}-01`;
@@ -1590,6 +1777,7 @@ function openEditProductModal() {
 window.openEditProductModal = openEditProductModal;
 
 function renderSelectedProductBanner(p) {
+    updateExpiryRequirement(p);
     const infoContainer = document.getElementById('productInfo');
     if (!infoContainer) return;
     if (!p) {
@@ -1597,7 +1785,8 @@ function renderSelectedProductBanner(p) {
         infoContainer.innerHTML = '';
         return;
     }
-    const isAyurvedic = p.schedule_name && p.schedule_name.toUpperCase().trim() === 'AYURVEDIC';
+    const isAyurvedic = String(p.product_type_name || '').trim().toUpperCase() === 'AYURVEDIC' ||
+        String(p.schedule_name || '').trim().toUpperCase() === 'AYURVEDIC';
     const ayurBadge = isAyurvedic ? '<span class="badge bg-warning text-dark ms-1"><i class="fas fa-leaf me-1"></i>Ayurvedic</span>' : '';
 
     infoContainer.innerHTML = `
@@ -1864,6 +2053,10 @@ window.saveQuickProduct = async function(isOcrMode) {
     const packing = document.getElementById('quickPacking').value.trim() || '1';
     const conv = parseInt(document.getElementById('quickConv').value) || 1;
     const type_id = document.getElementById('quickType').value || null;
+    const typeSelect = document.getElementById('quickType');
+    const productTypeName = type_id && typeSelect.selectedIndex >= 0
+        ? typeSelect.options[typeSelect.selectedIndex].text
+        : '';
     const tax_id = document.getElementById('quickTax').value || null;
     const schedule_id = document.getElementById('quickSchedule').value || null;
     const company_id = document.getElementById('quickCompany').value || null;
@@ -1894,6 +2087,7 @@ window.saveQuickProduct = async function(isOcrMode) {
         packing: packing,
         conversion_factor: conv,
         type_id: type_id,
+        type_name: productTypeName,
         tax_id: tax_id,
         schedule_id: schedule_id,
         company_id: company_id,
@@ -1958,6 +2152,7 @@ window.saveQuickProduct = async function(isOcrMode) {
             packing: packing,
             product_packing: packing,
             conversion_factor: conv,
+            product_type_name: productTypeName,
             tax_rate: taxRate,
             tax_id: tax_id,
             schedule_id: schedule_id,
@@ -2023,6 +2218,7 @@ window.saveQuickProduct = async function(isOcrMode) {
                 packing: packing,
                 product_packing: packing,
                 conversion_factor: conv,
+                product_type_name: res.product_type_name || productTypeName,
                 tax_rate: res.tax_rate !== undefined && res.tax_rate !== null ? parseFloat(res.tax_rate) : taxRate,
                 tax_id: tax_id,
                 schedule_id: schedule_id,
@@ -2085,6 +2281,7 @@ window.handleSaveQuickProduct = window.handleSaveProduct;
  * ══════════════════════════════════════════════════════════════════════
  */
 document.addEventListener('DOMContentLoaded', function() {
+    attachPurchaseDateFormatter(document.getElementById('purchaseDate'));
     ['quickType', 'quickTax', 'quickSchedule', 'quickContent', 'quickCompany'].forEach(initQuickSelect);
 
     const searchInput = document.getElementById('productSearch');
@@ -2335,7 +2532,7 @@ document.addEventListener('DOMContentLoaded', function() {
     // Product search results rendering
     function renderPurchaseSearchResults(data) {
         searchResultsDiv.innerHTML = '';
-        searchSelectedIndex = -1;
+        searchSelectedIndex = data.length > 0 ? 0 : -1;
         if (data.length === 0) {
             searchResultsDiv.innerHTML = `<div class="search-item p-3 text-muted text-center"><i class="fas fa-search me-1"></i> No matching medicines found</div>`;
         } else {
@@ -2365,8 +2562,11 @@ document.addEventListener('DOMContentLoaded', function() {
                     renderSelectedProductBanner(p);
                     searchResultsDiv.style.display = 'none';
                     searchResultsDiv.classList.remove('open');
-                    suggestionsDiv.innerHTML = '';
-                    suggestionsDiv.classList.remove('show');
+                    window._autoFilledBatchKey = null;
+                    if (suggestionsDiv) {
+                        suggestionsDiv.innerHTML = '';
+                        suggestionsDiv.classList.remove('show');
+                    }
                     if (p.id) fetchBatchHistory(p.id);
                     loadInlinePreviousPurchases(p.id, p.name);
                     document.getElementById('itemBatch').focus();
@@ -2376,6 +2576,7 @@ document.addEventListener('DOMContentLoaded', function() {
         }
         searchResultsDiv.classList.add('open');
         searchResultsDiv.style.display = 'block';
+        if (searchSelectedIndex >= 0) updateSearchSelection();
     }
 
     // In-memory Master Products Store for 0ms Instant Offline & Online Search
@@ -2553,7 +2754,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
     document.addEventListener('click', (e) => {
         if (!searchInput.contains(e.target) && !searchResultsDiv.contains(e.target)) searchResultsDiv.style.display = 'none';
-        if (!batchInput.contains(e.target) && !suggestionsDiv.contains(e.target)) suggestionsDiv.classList.remove('show');
+        if (suggestionsDiv && !batchInput.contains(e.target) && !suggestionsDiv.contains(e.target)) suggestionsDiv.classList.remove('show');
     });
 
     searchInput.addEventListener('keydown', (e) => {
@@ -2584,35 +2785,14 @@ document.addEventListener('DOMContentLoaded', function() {
     });
 
     batchInput.addEventListener('input', (e) => {
-        const val = e.target.value.trim().toUpperCase();
-        batchSelectedIndex = -1;
-        if (!val) { renderBatchSuggestions(currentBatchHistory); return; }
-        if (!currentBatchHistory || currentBatchHistory.length === 0) { suggestionsDiv.classList.remove('show'); return; }
-        const filtered = currentBatchHistory.filter(b => (b.batch_number || '').toUpperCase().includes(val));
-        renderBatchSuggestions(filtered);
+        if (suggestionsDiv) suggestionsDiv.classList.remove('show');
+        applyPreviousBatchMatchIfFound(e.target.value);
     });
-
-    batchInput.addEventListener('keydown', (e) => {
-        const items = suggestionsDiv.querySelectorAll('.batch-suggestion-item');
-        if (items.length === 0 || !suggestionsDiv.classList.contains('show')) return;
-        if (e.key === 'ArrowDown') {
-            e.preventDefault();
-            batchSelectedIndex = Math.min(batchSelectedIndex + 1, items.length - 1);
-            updateBatchSelection();
-        } else if (e.key === 'ArrowUp') {
-            e.preventDefault();
-            batchSelectedIndex = Math.max(batchSelectedIndex - 1, 0);
-            updateBatchSelection();
-        } else if (e.key === 'Enter') {
-            if (batchSelectedIndex > -1 && batchSelectedIndex < items.length) {
-                e.preventDefault();
-                items[batchSelectedIndex].click();
-                batchSelectedIndex = -1;
-            }
-        } else if (e.key === 'Escape') {
-            suggestionsDiv.classList.remove('show');
-            batchSelectedIndex = -1;
-        }
+    batchInput.addEventListener('paste', () => {
+        setTimeout(() => applyPreviousBatchMatchIfFound(batchInput.value), 5);
+    });
+    batchInput.addEventListener('change', (e) => {
+        applyPreviousBatchMatchIfFound(e.target.value);
     });
 
     // Sync expiry hidden
@@ -2684,10 +2864,27 @@ document.addEventListener('DOMContentLoaded', function() {
 
     // Global Enter key navigation
     document.getElementById('invoiceNumber')?.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') { e.preventDefault(); document.getElementById('purchaseDate').focus(); }
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            const dtEl = document.getElementById('purchaseDate');
+            if (dtEl) {
+                dtEl.focus();
+                dtEl.select();
+            }
+        }
     });
     document.getElementById('purchaseDate')?.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') { e.preventDefault(); document.getElementById('productSearch').focus(); }
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            const dtEl = e.target;
+            if (!finalizePurchaseDateInput(dtEl, true)) {
+                dtEl.focus();
+                dtEl.select();
+                return;
+            }
+            savePurchaseDraft();
+            document.getElementById('productSearch')?.focus();
+        }
     });
 
     const formInputs = (expiryFormat === 'dropdown') ? [
@@ -2712,19 +2909,22 @@ document.addEventListener('DOMContentLoaded', function() {
                 return;
             }
             if (id === 'itemBatch') {
-                if (suggestionsDiv.classList.contains('show') && batchSelectedIndex > -1) return;
                 e.preventDefault();
-                if (expiryFormat === 'dropdown') document.getElementById('itemExpiryMonth').focus();
-                else { const expEl = document.getElementById('itemExpiryInput'); expEl.focus(); expEl.select(); }
+                const matched = applyPreviousBatchMatchIfFound(el.value);
+                if (matched) {
+                    const qtyEl = document.getElementById('itemQty');
+                    if (qtyEl) { qtyEl.focus(); qtyEl.select(); return; }
+                }
+                if (expiryFormat === 'dropdown') document.getElementById('itemExpiryMonth')?.focus();
+                else { const expEl = document.getElementById('itemExpiryInput'); if (expEl) { expEl.focus(); expEl.select(); } }
                 return;
             }
             if (id === 'itemExpiryInput') {
                 e.preventDefault();
                 const inputEl = document.getElementById('itemExpiryInput');
-                const schedName = selectedProduct && selectedProduct.schedule_name ? selectedProduct.schedule_name.toUpperCase().trim() : '';
-                const isExpiryExempt = schedName === 'AYURVEDIC' || schedName === 'GENERAL';
+                const expiryExempt = isExpiryExemptProduct(selectedProduct);
 
-                if (isExpiryExempt && (!inputEl.value.trim() || !ExpiryDateHelper.parse(inputEl.value))) {
+                if (expiryExempt && (!inputEl.value.trim() || !ExpiryDateHelper.parse(inputEl.value))) {
                     inputEl.classList.remove('is-invalid');
                     syncExpiryHidden();
                     const qtyEl = document.getElementById('itemQty');
@@ -2779,8 +2979,38 @@ document.addEventListener('DOMContentLoaded', function() {
     });
     document.getElementById('summaryDiscount')?.addEventListener('input', () => calculateDiscount('amt'));
     document.getElementById('summaryDiscountPerc')?.addEventListener('input', () => calculateDiscount('perc'));
-    document.getElementById('summaryRoundOff')?.addEventListener('input', () => calculateSummary());
-    document.getElementById('summaryRoundOff')?.addEventListener('change', () => calculateSummary());
+    const roundOffEl = document.getElementById('summaryRoundOff');
+    if (roundOffEl) {
+        roundOffEl.addEventListener('input', () => {
+            if (roundOffEl.value.trim() === '') {
+                window.__purchaseManualRoundOff = false;
+                calculateSummary({ preserveRoundOffInput: true });
+            } else {
+                window.__purchaseManualRoundOff = true;
+                calculateSummary({ preserveRoundOffInput: true });
+            }
+            savePurchaseDraft();
+        });
+        roundOffEl.addEventListener('change', () => {
+            const raw = roundOffEl.value.trim();
+            if (!raw) {
+                window.__purchaseManualRoundOff = false;
+                calculateSummary();
+            } else {
+                let val = parseFloat(raw);
+                if (!Number.isFinite(val)) {
+                    window.__purchaseManualRoundOff = false;
+                    calculateSummary();
+                } else {
+                    val = Math.max(-5, Math.min(5, val));
+                    roundOffEl.value = val.toFixed(2);
+                    window.__purchaseManualRoundOff = true;
+                    calculateSummary();
+                }
+            }
+            savePurchaseDraft();
+        });
+    }
 
     if (window.EP_CONFIG?.editData) {
         populateEditData(window.EP_CONFIG.editData);
@@ -2829,13 +3059,24 @@ function populateEditData(data) {
             badge.classList.remove('d-none');
         }
     }
-    document.getElementById('purchaseDate').value = data.purchase_date || '';
+    document.getElementById('purchaseDate').value = formatPurchaseDateDisplay(data.purchase_date);
     document.getElementById('summaryDiscount').value = parseFloat(data.discount_amount || 0).toFixed(2);
     document.getElementById('summaryDiscountPerc').value = parseFloat(data.discount_percentage || 0).toFixed(2);
     if (data.payment_mode) document.getElementById('summaryPaymentMode').value = data.payment_mode;
     items = data.items || [];
     renderTable();
     calculateDiscount('amt');
+    if (data.total_amount !== undefined && data.total_amount !== null && document.getElementById('summaryRoundOff')) {
+        const currentGrand = parseFloat(document.getElementById('summaryGrandTotal')?.innerText.replace(/[^0-9.-]+/g, '')) || 0;
+        const currentRound = parseFloat(document.getElementById('summaryRoundOff').value) || 0;
+        const netBeforeRound = currentGrand - currentRound;
+        const savedDelta = Math.round((parseFloat(data.total_amount) - netBeforeRound) * 100) / 100;
+        if (Math.abs(savedDelta - currentRound) > 0.005 && Math.abs(savedDelta) <= 5) {
+            document.getElementById('summaryRoundOff').value = savedDelta.toFixed(2);
+            window.__purchaseManualRoundOff = true;
+            calculateSummary();
+        }
+    }
 }
 
 window.addEventListener('beforeunload', function(e) {
