@@ -197,7 +197,8 @@ function isExpired(expiryStr) {
             list.replaceChildren();
 
             if (!suggestions.length) {
-                showMessage('No saved patient found. Continue entering a new name.');
+                // Naya naam hai to koi message nahi, list band
+                closeSuggestions();
                 return;
             }
 
@@ -328,6 +329,14 @@ function isExpired(expiryStr) {
                 event.stopImmediatePropagation();
                 selectSuggestion(suggestions[activeIndex >= 0 ? activeIndex : 0]);
             }
+        });
+
+        // Tab se agle field me jaane par bhi list band ho
+        input.parentElement.addEventListener('focusout', (event) => {
+            if (input.parentElement.contains(event.relatedTarget)) return;
+            window.clearTimeout(debounceTimer);
+            requestSequence++;
+            closeSuggestions();
         });
 
         document.addEventListener('click', (event) => {

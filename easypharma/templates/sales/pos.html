@@ -2,297 +2,279 @@
 {% load static %}
 
 {% block content %}
-<link rel="stylesheet" href="{% static 'css/customecss/pos.css' %}?v=2.7.7">
+<link rel="stylesheet" href="{% static 'css/customecss/pos.css' %}?v=3.2.0">
 
-<div class="py-2 pos-workspace">
-    <div class="pos-page-header">
-        <div>
-            <div class="pos-page-eyebrow"><i class="fas fa-cash-register me-2"></i>SALES WORKSPACE</div>
-            <h1 class="pos-page-title">New Sale <span>Point of Sale</span></h1>
-            <p class="pos-page-subtitle">Add medicines; your total and Save Bill button stay at the bottom.</p>
-        </div>
-        <a href="{% url 'pos_list' %}" class="btn btn-sm btn-outline-secondary rounded-pill px-3 py-2 fw-bold" id="posBackBtn" title="Back to Sales List (Press Esc)">
-            <i class="fas fa-arrow-left me-1"></i> Back to Sales <kbd>Esc</kbd>
-        </a>
-    </div>
-
-    <!-- Mode Notice Banner -->
-    <div id="counterSaleBanner" class="alert alert-info border-0 shadow-sm rounded-4 d-none align-items-center gap-3 mb-3 p-3 animate-fade-in">
-        <div class="rounded-circle bg-white p-2 d-flex align-items-center justify-content-center text-primary shadow-sm" style="width: 40px; height: 40px;">
-            <i class="fas fa-cash-register fa-lg"></i>
-        </div>
-        <div>
-            <h6 class="fw-bold mb-0">Counter Sale Mode (General Billing)</h6>
-            <p class="mb-0 x-small text-muted">Bypassing prescription/doctor details. Direct, fast checkouts are active.</p>
-        </div>
-        <button type="button" class="btn-close ms-auto" aria-label="Close" onclick="exitCounterMode()"></button>
-    </div>
-
-    <!-- Search Bar Row -->
-    <div class="row g-3 mb-3 pos-search-row">
-        <div class="col-12">
+<div class="pos-workspace" id="posWorkspace">
+    <!-- LEFT: search + bill -->
+    <section class="pos-main">
+        <div class="pos-toolbar">
+            <a href="{% url 'pos_list' %}" class="btn btn-outline-secondary pos-icon-btn" id="posBackBtn" title="Back to Sales List (Esc)" aria-label="Back to Sales List">
+                <i class="fas fa-arrow-left"></i>
+            </a>
             <div class="pos-search-shell position-relative">
                 <label for="productSearch" class="visually-hidden">Search medicines by name, salt, or company</label>
-                <input type="text" id="productSearch"
-                    class="form-control py-3 ps-5 rounded-pill shadow-sm"
-                    placeholder="Search medicine, salt, or company…"
-                    style="font-size: 1rem; min-height: 52px; transition: all 0.2s;"
+                <input type="text" id="productSearch" class="form-control ps-5"
+                    placeholder="Search medicine, salt, or company…  ( / )"
                     aria-label="Search medicines" aria-controls="searchResults"
                     aria-expanded="false" aria-autocomplete="list" autocomplete="off">
-                <i class="fas fa-search position-absolute top-50 start-0 translate-middle-y ms-4" style="color: var(--brand);"></i>
-                <span class="pos-search-shortcut position-absolute top-50 end-0 translate-middle-y me-4 text-muted x-small fw-bold d-none d-md-inline-flex align-items-center gap-1">
-                    <kbd>↑</kbd><kbd>↓</kbd> choose <kbd>Enter</kbd> batch
-                </span>
-                <div id="searchResults" class="list-group position-absolute w-100 d-none"
+                <i class="fas fa-search position-absolute top-50 start-0 translate-middle-y ms-3" style="color: var(--brand);"></i>
+                <div id="searchResults" class="list-group position-absolute start-0 w-100 d-none"
                     role="listbox" aria-label="Medicine search results"></div>
             </div>
+            <div class="pos-billno">
+                <span>Bill No.</span>
+                <span id="runningBillNumber" class="badge rounded-pill">—</span>
+            </div>
         </div>
-    </div>
 
-    <div class="row g-3 pos-main-layout">
-        <!-- Main POS Area -->
-        <div class="col-lg-8 pos-cart-column">
-            <div class="card border-0 shadow-sm rounded-4 h-100 pos-cart-card">
-                <!-- Tab System for Multi-Bill -->
-                <div class="d-flex mb-3" id="billTabsContainer" style="gap: 10px; overflow-x: auto; padding-bottom: 5px;">
-                    <!-- Tabs will be injected here by JS -->
-                </div>
+        <div id="counterSaleBanner" class="alert alert-info d-none align-items-center gap-2 animate-fade-in">
+            <i class="fas fa-cash-register"></i>
+            <h6 class="fw-bold mb-0">Counter Sale Mode</h6>
+            <span class="x-small text-muted">Prescription/doctor details bypassed</span>
+            <button type="button" class="btn-close ms-auto" aria-label="Close" onclick="exitCounterMode()"></button>
+        </div>
 
-                <div class="card-header py-3 d-flex align-items-center justify-content-between flex-wrap gap-2">
-                    <div>
-                        <h5 class="fw-bold mb-1 text-primary">
-                            <i class="fas fa-prescription me-2"></i>Current bill
-                        </h5>
-                        <span class="pos-cart-caption">Review selected medicines and quantities</span>
-                    </div>
-                    <div class="d-flex align-items-center gap-2">
-                        <span class="text-muted x-small text-uppercase fw-bold">Bill No.</span>
-                        <span id="runningBillNumber" class="badge fs-6 fw-bold px-3 py-2 rounded-pill">—</span>
-                    </div>
-                </div>
+        <div class="card pos-cart-card">
+            <div class="d-flex" id="billTabsContainer"></div>
 
-                <div class="card-body p-0">
-                    <div class="table-responsive pos-cart-scroll">
-                        <table class="table table-hover align-middle mb-0 pos-table-empty" id="posTable">
-                            <thead class="bg-light text-muted small text-uppercase">
-                                <tr>
-                                    <th class="ps-4" style="width: 35%;">Medicine</th>
-                                    <th style="width: 15%;">Batch / Exp</th>
-                                    <th style="width: 12%;">Price</th>
-                                    <th style="width: 15%;">Qty</th>
-                                    <th style="width: 13%;">GST/Tax</th>
-                                    <th style="width: 10%;">Total</th>
-                                    <th class="text-end pe-4" style="width: 5%;"></th>
-                                </tr>
-                            </thead>
-                            <tbody></tbody>
-                        </table>
+            <div class="pos-cart-scroll">
+                <table class="table table-hover align-middle mb-0 pos-table-empty" id="posTable">
+                    <thead class="text-muted small text-uppercase">
+                        <tr>
+                            <th class="ps-4" style="width: 35%;">Medicine</th>
+                            <th style="width: 15%;">Batch / Exp</th>
+                            <th style="width: 12%;">Price</th>
+                            <th style="width: 15%;">Qty</th>
+                            <th style="width: 13%;">GST/Tax</th>
+                            <th style="width: 10%;">Total</th>
+                            <th class="text-end pe-4" style="width: 5%;"></th>
+                        </tr>
+                    </thead>
+                    <tbody></tbody>
+                </table>
 
-                        <!-- Empty State -->
-                        <div id="emptyState" class="pos-empty-state text-center">
-                            <div class="pos-empty-icon"><i class="fas fa-prescription-bottle-medical"></i></div>
-                            <span class="pos-empty-kicker">YOUR BILL STARTS HERE</span>
-                            <h4 class="fw-bold text-dark mb-2">Add your first medicine</h4>
-                            <p class="text-muted small mb-3">Search by medicine name, salt, or manufacturer. Choose the correct batch and quantity.</p>
-                            <div class="pos-empty-shortcuts">
-                                <span><kbd>/</kbd> Search</span>
-                                <span><kbd>↑</kbd><kbd>↓</kbd> Choose medicine</span>
-                                <span><kbd>Enter</kbd> Select batch</span>
-                            </div>
-                        </div>
+                <div id="emptyState" class="pos-empty-state text-center">
+                    <div class="pos-empty-icon"><i class="fas fa-prescription-bottle-medical"></i></div>
+                    <h4 class="fw-bold text-dark mb-2">Add your first medicine</h4>
+                    <p class="text-muted small mb-3">Search by medicine name, salt, or manufacturer.</p>
+                    <div class="pos-empty-shortcuts">
+                        <span><kbd>/</kbd> Search</span>
+                        <span><kbd>↑</kbd><kbd>↓</kbd> Choose</span>
+                        <span><kbd>Enter</kbd> Select batch</span>
                     </div>
                 </div>
-                <div class="card-footer bg-white border-0 py-3">
-                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
-                        <div>
-                            <button class="btn btn-sm btn-outline-danger border-0 small" onclick="clearCart()">
-                                <i class="fas fa-trash-alt me-1"></i> Clear Cart
-                            </button>
-                            <button class="btn btn-sm btn-outline-secondary border-0 small ms-2" data-bs-toggle="modal"
-                                data-bs-target="#workflowModal">
-                                <i class="fas fa-keyboard me-1"></i> Shortcuts
-                            </button>
+            </div>
+
+            <div class="pos-cart-footer">
+                <div>
+                    <button class="btn btn-sm btn-outline-danger border-0" onclick="clearCart()">
+                        <i class="fas fa-trash-alt me-1"></i> Clear Cart
+                    </button>
+                    <button class="btn btn-sm btn-outline-secondary border-0" data-bs-toggle="modal" data-bs-target="#workflowModal">
+                        <i class="fas fa-keyboard me-1"></i> Shortcuts
+                    </button>
+                </div>
+                <div class="d-flex gap-2 align-items-center">
+                    <span class="badge bg-success" id="cartItemCount">0 items</span>
+                    <span class="text-muted small">Total: <strong id="cartTotal">0.00</strong></span>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- RIGHT: patient + payment, always visible -->
+    <aside class="card pos-side">
+        <div class="pos-patient">
+            <div class="mb-4">
+                <div class="pos-side-head">
+                    <h6><i class="fas fa-user-injured me-1"></i> Patient</h6>
+                    <div class="d-flex gap-2">
+                        <button type="button" class="btn btn-sm btn-outline-primary rounded-pill" data-bs-toggle="modal" data-bs-target="#scanPrescriptionModal" title="Scan a prescription">
+                            <i class="fas fa-magic me-1"></i> Scan Rx
+                        </button>
+                        <button type="button" class="btn btn-sm btn-light border rounded-pill" onclick="focusPatientDetails()" title="Jump to Patient Details (F10 / Alt+P)">
+                            <kbd>F10</kbd>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="pos-fields">
+                    <div class="pos-field">
+                        <label for="patientName" class="pos-field-label">Patient name <span>*</span></label>
+                        <div class="patient-autocomplete">
+                            <input type="text" id="patientName" class="form-control" placeholder="Patient name"
+                                autocomplete="off" role="combobox" aria-autocomplete="list"
+                                aria-controls="patientNameSuggestions" aria-expanded="false">
+                            <div id="patientNameSuggestions" class="patient-suggestions" role="listbox" aria-label="Saved patients" hidden></div>
                         </div>
-                        <div class="d-flex gap-2 align-items-center">
-                            <span class="badge bg-success" id="cartItemCount">0 items</span>
-                            <span class="text-muted x-small">Total: <strong id="cartTotal">0.00</strong></span>
+                        <div class="invalid-feedback">Patient name is required.</div>
+                    </div>
+                    <div class="pos-field">
+                        <label for="patientPhone" class="pos-field-label">Mobile</label>
+                        <input type="text" id="patientPhone" class="form-control" placeholder="Mobile">
+                    </div>
+                    <div class="pos-field pos-field-wide">
+                        <label for="patientAddress" class="pos-field-label">Address <span>*</span></label>
+                        <input type="text" id="patientAddress" class="form-control" placeholder="Address" autocomplete="off" value="{{ request.tenant.city|default:'' }}">
+                        <div class="invalid-feedback">Patient address is required.</div>
+                    </div>
+                    <div class="pos-field">
+                        <div class="pos-label-row">
+                            <label for="doctorName" class="pos-field-label">Doctor <span>*</span></label>
+                            <button type="button" class="pos-link-btn" data-bs-toggle="modal" data-bs-target="#quickAddDoctorModal">+ New</button>
                         </div>
+                        <input type="text" id="doctorName" list="doctorList" class="form-control" placeholder="Dr. name"
+                            value="{% if default_doctor %}{{ default_doctor.name }}{% endif %}">
+                        <datalist id="doctorList">
+                            {% for doctor in doctors %}
+                                <option value="{{ doctor.name }}">
+                            {% endfor %}
+                        </datalist>
+                        <div class="invalid-feedback">Doctor name is required.</div>
+                    </div>
+                    <div class="pos-field">
+                        <label for="billDate" class="pos-field-label">Bill date</label>
+                        <input type="date" id="billDate" class="form-control" value="{% if edit_data %}{{ edit_data.date }}{% else %}{{ today_date }}{% endif %}">
                     </div>
                 </div>
             </div>
         </div>
 
-        <!-- Checkout Sidebar -->
-        <div class="col-lg-4 pos-checkout-column">
-            <div class="card border-0 shadow-sm rounded-4 h-100 pos-checkout-card">
-                <div class="card-body p-4 d-flex flex-column">
-                    <div class="mb-4">
-                        <div class="d-flex justify-content-between align-items-center mb-3 border-bottom pb-2">
-                            <h6 class="fw-bold mb-0 small text-uppercase text-muted">
-                                <i class="fas fa-user-injured me-1" style="color: var(--brand);"></i> Patient Details
-                            </h6>
-                            <div class="d-flex align-items-center gap-2">
-                                <button type="button" class="btn btn-sm btn-outline-primary rounded-pill px-2 py-1" data-bs-toggle="modal" data-bs-target="#scanPrescriptionModal" title="Scan a prescription">
-                                    <i class="fas fa-magic me-1"></i> Scan Rx
-                                </button>
-                                <button type="button" class="btn btn-sm btn-light border py-0 px-2 rounded-pill text-muted fw-semibold" onclick="focusPatientDetails()" title="Jump to Patient Details (F10 / Alt+P)" style="font-size: 0.72rem;">
-                                    <kbd class="bg-dark text-white px-1">F10</kbd><span class="d-none d-xl-inline"> or </span><kbd class="bg-dark text-white px-1 d-none d-xl-inline">Alt+P</kbd>
-                                </button>
-                            </div>
-                        </div>
-                        <div class="mb-2">
-                            <label class="form-label x-small text-muted mb-1 fw-bold text-uppercase"><i class="fas fa-calendar-alt me-1"></i> Bill Date</label>
-                            <input type="date" id="billDate" class="form-control border-0 bg-light py-2" value="{% if edit_data %}{{ edit_data.date }}{% else %}{{ today_date }}{% endif %}">
-                        </div>
-                        <div class="mb-2">
-                            <label for="patientName" class="form-label pos-field-label">Patient name <span>*</span></label>
-                            <div class="patient-autocomplete">
-                                <input type="text" id="patientName" class="form-control border-0 bg-light py-2"
-                                    placeholder="Patient Name *" autocomplete="off" role="combobox"
-                                    aria-autocomplete="list" aria-controls="patientNameSuggestions" aria-expanded="false">
-                                <div id="patientNameSuggestions" class="patient-suggestions" role="listbox"
-                                    aria-label="Saved patients" hidden></div>
-                            </div>
-                            <div class="invalid-feedback">Patient name is required.</div>
-                        </div>
-                        <div class="mb-2">
-                            <label for="patientAddress" class="form-label pos-field-label">Address <span>*</span></label>
-                            <input type="text" id="patientAddress" class="form-control border-0 bg-light py-2"
-                                placeholder="Patient Address *" autocomplete="off" value="{{ request.tenant.city|default:'' }}">
-                            <div class="invalid-feedback">Patient address is required.</div>
-                        </div>
-                        <div class="row g-2 mb-2">
-                        <div class="col-6">
-                            <label for="patientPhone" class="form-label pos-field-label">Mobile</label>
-                            <input type="text"
-                                id="patientPhone"
-                                class="form-control border-0 bg-light py-2"
-                                placeholder="Patient Mobile">
-                        </div>
+        <div class="pos-pay">
+            <div class="pos-breakup">
+                <div><span>Sub Total</span><b id="summarySubTotal">0.00</b></div>
+                <div><span>GST</span><b id="summaryTax">0.00</b></div>
+                <div><span>Round Off</span><b id="summaryRoundOff">0.00</b></div>
+            </div>
 
-                        <div class="col-6">
-                            <div class="d-flex justify-content-between align-items-center">
-                                <label for="doctorName" class="form-label pos-field-label mb-1">Doctor <span>*</span></label>
-                                <button type="button" class="btn btn-sm btn-outline-primary rounded-pill px-2 py-0 mb-1"
-                                    data-bs-toggle="modal" data-bs-target="#quickAddDoctorModal">
-                                    <i class="fas fa-plus me-1"></i>Add New
-                                </button>
-                            </div>
-                            <input type="text"
-                                id="doctorName"
-                                list="doctorList"
-                                class="form-control border-0 bg-light py-2"
-                                placeholder="Dr. Name *"
-                                value="{% if default_doctor %}{{ default_doctor.name }}{% endif %}">
+            <div class="pos-discount-fields">
+                <div class="pos-field">
+                    <label for="summaryDiscount" class="pos-field-label">Discount (₹)</label>
+                    <input type="number" class="form-control text-end" id="summaryDiscount" value="0" oninput="calculateDiscount('amt')" onfocus="this.select()">
+                </div>
+                <div class="pos-field">
+                    <label for="summaryDiscountPerc" class="pos-field-label">Discount (%)</label>
+                    <input type="number" class="form-control text-end" id="summaryDiscountPerc" value="0" oninput="calculateDiscount('perc')" onfocus="this.select()">
+                </div>
+            </div>
 
-                            <datalist id="doctorList">
-                                {% for doctor in doctors %}
-                                    <option value="{{ doctor.name }}">
-                                {% endfor %}
-                            </datalist>
+            <div class="pos-quick-disc" role="group" aria-label="Quick discount">
+                <button type="button" data-disc="0">No disc.</button>
+                <button type="button" data-disc="5">5%</button>
+                <button type="button" data-disc="10">10%</button>
+                <button type="button" data-disc="15">15%</button>
+            </div>
 
-                            <div class="invalid-feedback">
-                                Doctor name is required.
-                            </div>
-                        </div>
+            <div class="pos-modes">
+                <input type="radio" class="btn-check" name="paymentMethod" id="payCash" value="Cash" checked>
+                <label class="btn payment-btn" for="payCash"><i class="fas fa-money-bill-wave"></i> Cash</label>
+                <input type="radio" class="btn-check" name="paymentMethod" id="payCard" value="UPI">
+                <label class="btn payment-btn" for="payCard"><i class="fas fa-mobile-alt"></i> UPI</label>
+                <input type="radio" class="btn-check" name="paymentMethod" id="payCredit" value="Credit">
+                <label class="btn payment-btn" for="payCredit"><i class="fas fa-user-tag"></i> Credit</label>
+            </div>
+
+            <div class="pos-pay-footer">
+                <div class="pos-total">
+                    <div class="pos-total-label">
+                        <span>TOTAL PAYABLE</span>
+                        <small id="posItemMirror">0 items</small>
+                        <button type="button" class="pos-more" id="posMoreBtn" aria-expanded="false">Discount ▴</button>
                     </div>
-                        <!-- <div class="row g-2 mb-2">
-                            <div class="col-6"><input type="text" id="patientPhone"
-                                    class="form-control border-0 bg-light py-2" placeholder="Mobile"></div>
-                            <div class="col-6"><input type="text" id="doctorName"
-                                    class="form-control border-0 bg-light py-2" placeholder="Dr. Name *"
-                                    value="{% if default_doctor %}{{ default_doctor.name }}{% endif %}">
-                                <div class="invalid-feedback">Doctor name is required.</div></div>
-                        </div> -->
-                    </div>
-
-                    <div class="mt-auto">
-                        <div class="summary-card bg-light p-3 rounded-4 mb-4">
-                            <div class="d-flex justify-content-between mb-2">
-                                <span class="text-muted small">Sub Total</span>
-                                <span class="fw-bold h6 mb-0" id="summarySubTotal">0.00</span>
-                            </div>
-                            <div class="d-flex justify-content-between mb-2">
-                                <span class="text-muted small">GST Total</span>
-                                <span class="fw-bold text-primary small" id="summaryTax">0.00</span>
-                            </div>
-                            <div class="pos-discount-row mb-2">
-                                <span class="pos-discount-heading">Discount</span>
-                                <div class="pos-discount-fields">
-                                    <div class="pos-discount-control">
-                                        <label for="summaryDiscount">Amount (₹)</label>
-                                        <input type="number"
-                                            class="form-control form-control-sm text-end border-0 bg-white shadow-sm"
-                                            id="summaryDiscount" value="0" oninput="calculateDiscount('amt')">
-                                    </div>
-                                    <div class="pos-discount-control">
-                                        <label for="summaryDiscountPerc">Percentage (%)</label>
-                                        <input type="number"
-                                            class="form-control form-control-sm text-end border-0 bg-white shadow-sm"
-                                            id="summaryDiscountPerc" value="0" oninput="calculateDiscount('perc')">
-                                    </div>
-                                </div>
-                            </div>
-                            <hr class="opacity-10">
-                            <div class="d-flex justify-content-between mb-2">
-                                <span class="text-muted small">Round Off</span>
-                                <span class="fw-bold small" id="summaryRoundOff">0.00</span>
-                            </div>
-                        </div>
-
-                        <div class="payment-modes mb-4">
-                            <div class="row g-2">
-                                <div class="col-4">
-                                    <input type="radio" class="btn-check" name="paymentMethod" id="payCash" value="Cash" checked>
-                                    <label class="btn payment-btn payment-btn-active w-100 py-2 rounded-3 fw-bold" for="payCash" style="font-size: 0.9rem;">
-                                        <i class="fas fa-money-bill-wave"></i> Cash
-                                    </label>
-                                </div>
-                                <div class="col-4">
-                                    <input type="radio" class="btn-check" name="paymentMethod" id="payCard" value="UPI">
-                                    <label class="btn payment-btn w-100 py-2 rounded-3 fw-bold" for="payCard" style="font-size: 0.9rem;">
-                                        <i class="fas fa-mobile-alt"></i> UPI
-                                    </label>
-                                </div>
-                                <div class="col-4">
-                                    <input type="radio" class="btn-check" name="paymentMethod" id="payCredit" value="Credit">
-                                    <label class="btn payment-btn w-100 py-2 rounded-3 fw-bold" for="payCredit" style="font-size: 0.9rem;">
-                                        <i class="fas fa-user-tag"></i> Credit
-                                    </label>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="d-flex gap-2">
-                            {% if edit_data %}
-                            <a href="{% url 'pos_list' %}" class="btn btn-secondary py-3 fw-bold rounded-4 shadow-sm d-flex align-items-center justify-content-center" style="flex: 1; text-decoration: none;" onclick="window.__isOrderSubmitting = true;">
-                                <i class="fas fa-arrow-left me-1"></i> Back
-                            </a>
-                            {% else %}
-                            <button type="button" class="btn btn-secondary py-3 fw-bold rounded-4 shadow-sm" style="flex: 1;" onclick="window.__isOrderSubmitting = true; clearPosDraft(); window.location.reload();">
-                                <i class="fas fa-eraser me-1"></i> Clear
-                            </button>
-                            {% endif %}
-                        </div>
-                    </div>
+                    <strong aria-live="polite" aria-atomic="true">₹<span id="summaryGrandTotal">0.00</span></strong>
+                </div>
+                <div class="pos-actions">
+                    {% if edit_data %}
+                    <a href="{% url 'pos_list' %}" class="btn btn-outline-secondary pos-clear" onclick="window.__isOrderSubmitting = true;" title="Back">
+                        <i class="fas fa-arrow-left"></i>
+                    </a>
+                    {% else %}
+                    <button type="button" class="btn btn-outline-secondary pos-clear" title="Clear bill" aria-label="Clear bill" onclick="window.__isOrderSubmitting = true; clearPosDraft(); window.location.reload();">
+                        <i class="fas fa-eraser"></i>
+                    </button>
+                    {% endif %}
+                    <button type="button" class="btn btn-success btn-lg pos-submit" onclick="completeOrder()">
+                        <span><i class="fas fa-check-circle me-2"></i>{% if edit_data %}UPDATE BILL{% else %}SAVE BILL{% endif %}</span>
+                        <kbd>F12</kbd>
+                    </button>
                 </div>
             </div>
         </div>
-    </div>
-
-    <div class="pos-checkout-dock" role="region" aria-label="Bill total and save action">
-        <div class="pos-checkout-dock-inner">
-            <div class="pos-dock-total">
-                <span class="pos-dock-label">TOTAL PAYABLE</span>
-                <span class="pos-dock-amount" aria-live="polite" aria-atomic="true"><span aria-hidden="true">₹</span><span id="summaryGrandTotal">0.00</span></span>
-            </div>
-            <button type="button" class="btn btn-success btn-lg pos-dock-submit" onclick="completeOrder()">
-                <span><i class="fas fa-check-circle me-2"></i>{% if edit_data %}UPDATE BILL{% else %}SAVE BILL{% endif %}</span>
-                <kbd class="pos-dock-shortcut">F12</kbd>
-            </button>
-        </div>
-    </div>
+    </aside>
 </div>
+
+<script>
+    /* Navbar ki height jo bhi ho, POS bachi hui screen me fit hoga */
+    (function () {
+        const box = document.getElementById('posWorkspace');
+        function fit() {
+            box.style.setProperty('--pos-top', (box.getBoundingClientRect().top + window.scrollY) + 'px');
+        }
+        fit();
+        window.addEventListener('load', fit);
+        window.addEventListener('resize', fit);
+
+        /* Ek-tap discount: wahi calculation jo type karne par hoti hai */
+        const perc = document.getElementById('summaryDiscountPerc');
+        const chips = box.querySelectorAll('[data-disc]');
+        chips.forEach((chip) => chip.addEventListener('click', () => {
+            perc.value = chip.dataset.disc;
+            perc.dispatchEvent(new Event('input', { bubbles: true }));
+        }));
+        function markChip() {
+            const now = parseFloat(perc.value) || 0;
+            chips.forEach((c) => c.classList.toggle('on', Number(c.dataset.disc) === now));
+        }
+        box.addEventListener('input', markChip);
+
+        /* Qty ke saath - / + button (pos.js ka updateQty hi chalta hai) */
+        const tbody = document.querySelector('#posTable tbody');
+        function stepButton(input, delta) {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.tabIndex = -1;
+            b.className = 'pos-step';
+            b.textContent = delta > 0 ? '+' : '−';
+            b.setAttribute('aria-label', delta > 0 ? 'Quantity badhayein' : 'Quantity ghatayein');
+            b.addEventListener('click', () => {
+                const max = Number(input.max) || Infinity;
+                const next = Math.min(max, Math.max(1, (parseInt(input.value) || 0) + delta));
+                input.value = next;
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+            });
+            return b;
+        }
+        new MutationObserver(() => {
+            tbody.querySelectorAll('.qty-input:not([data-step])').forEach((input) => {
+                input.dataset.step = '1';
+                input.before(stepButton(input, -1));
+                input.after(stepButton(input, 1));
+                input.parentElement.classList.add('pos-qty-cell');
+            });
+        }).observe(tbody, { childList: true });
+
+        /* Item count total ke paas, aur chip ka highlight sync me */
+        const count = document.getElementById('cartItemCount');
+        new MutationObserver(() => {
+            document.getElementById('posItemMirror').textContent = count.textContent;
+            markChip();
+        }).observe(count, { childList: true, characterData: true, subtree: true });
+        window.addEventListener('load', () => setTimeout(markChip, 0));
+
+        /* Tablet/mobile: discount panel kholna-band karna */
+        const more = document.getElementById('posMoreBtn');
+        function setOpen(open) {
+            box.classList.toggle('pos-pay-open', open);
+            more.setAttribute('aria-expanded', String(open));
+            more.textContent = open ? 'Band karein ▾' : 'Discount ▴';
+        }
+        more.addEventListener('click', () => setOpen(!box.classList.contains('pos-pay-open')));
+        /* Doctor par Enter dabane se discount field focus ho sake */
+        document.getElementById('doctorName').addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') setOpen(true);
+        });
+    })();
+</script>
 
 <!-- Substitute Modal -->
 <div class="modal fade" id="substituteModal" tabindex="-1" aria-hidden="true">
@@ -910,5 +892,5 @@
         csrfToken: '{{ csrf_token }}'
     };
 </script>
-<script src="{% static 'js/sales/pos.js' %}?v=2.8.6"></script>
+<script src="{% static 'js/sales/pos.js' %}?v=2.8.7"></script>
 {% endblock %}
