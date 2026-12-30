@@ -27,6 +27,19 @@
         <strong>Period:</strong> {{ start_date|date:"d M, Y" }} to {{ end_date|date:"d M, Y" }}
     </div>
 
+    {% if total_below_cost_items > 0 %}
+    <div class="alert alert-danger d-flex align-items-center justify-content-between flex-wrap gap-2">
+        <div>
+            <i class="fas fa-exclamation-triangle me-2"></i>
+            <strong>Warning — Below Purchase Rate Sales Found!</strong>
+            {{ total_below_cost_items }} item{{ total_below_cost_items|pluralize }} across
+            {{ total_below_cost_bills }} bill{{ total_below_cost_bills|pluralize }} were sold below purchase rate.
+            Estimated Mistake Loss: <strong>₹{{ total_below_cost_loss|floatformat:2 }}</strong>
+        </div>
+        <a href="#below-cost-mistakes" class="btn btn-sm btn-danger">View Mistakes</a>
+    </div>
+    {% endif %}
+
     <!-- Key Metrics -->
     <div class="row mb-4">
         <div class="col-md-3">
@@ -83,11 +96,12 @@
                             <th class="text-end">Profit</th>
                             <th class="text-end">Tax Paid</th>
                             <th class="text-end">Profit Margin</th>
+                            <th class="text-center">Below Cost</th>
                         </tr>
                     </thead>
                     <tbody>
                         {% for day in daily_profit %}
-                        <tr>
+                        <tr class="{% if day.below_cost_items > 0 %}table-danger{% endif %}">
                             <td>
                                 <strong>{{ day.date|date:"d M, Y" }}</strong>
                                 <br>
@@ -108,11 +122,81 @@
                                     0%
                                 {% endif %}
                             </td>
+                            <td class="text-center">
+                                {% if day.below_cost_items > 0 %}
+                                    <a href="{% url 'bill_wise_profit_report' %}?date_from={{ day.date|date:'Y-m-d' }}&date_to={{ day.date|date:'Y-m-d' }}&below_cost=1"
+                                       class="badge bg-danger text-decoration-none"
+                                       title="View below-cost bills for {{ day.date|date:'d M, Y' }}">
+                                        {{ day.below_cost_items }} item{{ day.below_cost_items|pluralize }} (-₹{{ day.below_cost_loss|floatformat:2 }})
+                                    </a>
+                                {% else %}
+                                    <span class="text-muted small">—</span>
+                                {% endif %}
+                            </td>
                         </tr>
                         {% endfor %}
                     </tbody>
                 </table>
             </div>
+        </div>
+    </div>
+
+    <!-- Below Purchase Rate Mistakes Table -->
+    <div class="card mt-4 border-danger" id="below-cost-mistakes">
+        <div class="card-header bg-danger text-white d-flex justify-content-between align-items-center">
+            <h5 class="mb-0">
+                <i class="fas fa-exclamation-triangle me-2"></i>Sales Below Purchase Rate (Mistakes)
+            </h5>
+            <span class="badge bg-light text-danger">
+                {{ total_below_cost_items }} item{{ total_below_cost_items|pluralize }} | Loss: ₹{{ total_below_cost_loss|floatformat:2 }}
+            </span>
+        </div>
+        <div class="card-body">
+            {% if below_cost_sales %}
+            <div class="table-responsive">
+                <table class="table table-hover table-bordered align-middle small mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Date</th>
+                            <th>Invoice No.</th>
+                            <th>Customer</th>
+                            <th>Medicine</th>
+                            <th>Batch</th>
+                            <th class="text-center">Qty</th>
+                            <th class="text-end">Purchase Rate (₹)</th>
+                            <th class="text-end">Sold Rate (₹)</th>
+                            <th class="text-end text-danger">Loss (₹)</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for item in below_cost_sales %}
+                        <tr class="table-danger">
+                            <td>{{ item.date|date:"d M, Y" }}</td>
+                            <td class="fw-semibold">{{ item.invoice_number }}</td>
+                            <td>{{ item.customer }}</td>
+                            <td class="fw-semibold">{{ item.product_name }}</td>
+                            <td>{{ item.batch_number }}</td>
+                            <td class="text-center">{{ item.quantity }}</td>
+                            <td class="text-end">₹{{ item.purchase_rate|floatformat:2 }}</td>
+                            <td class="text-end fw-semibold">₹{{ item.sale_rate|floatformat:2 }}</td>
+                            <td class="text-end fw-bold text-danger">-₹{{ item.loss_amount|floatformat:2 }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                    <tfoot class="table-secondary fw-bold">
+                        <tr>
+                            <td colspan="8" class="text-end">Total Below-Cost Loss</td>
+                            <td class="text-end text-danger">-₹{{ total_below_cost_loss|floatformat:2 }}</td>
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
+            {% else %}
+            <div class="text-center py-3 text-success">
+                <i class="fas fa-check-circle me-1"></i>
+                Is period me koi bhi item purchase rate se kam par sale nahi hua.
+            </div>
+            {% endif %}
         </div>
     </div>
 

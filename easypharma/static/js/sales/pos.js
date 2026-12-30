@@ -641,7 +641,7 @@ function isExpired(expiryStr) {
             return;
         }
 
-        // ESC close search dropdown or navigate back
+        // ESC close search dropdown; page-to-list / dashboard handled globally in base.html
         if (e.key === 'Escape') {
             const openModal = document.querySelector('.modal.show');
             if (openModal) {
@@ -649,17 +649,10 @@ function isExpired(expiryStr) {
             }
 
             if (!resultsDiv.classList.contains('d-none')) {
+                e.preventDefault();
                 closeSearchResults();
                 searchInput.value = '';
                 return;
-            }
-
-            // If search dropdown is already closed, exit POS to Sales List
-            const backBtn = document.getElementById('posBackBtn');
-            if (backBtn) {
-                window.location.href = backBtn.href;
-            } else {
-                window.location.href = '/pos/list/';
             }
         }
 
@@ -747,6 +740,7 @@ function isExpired(expiryStr) {
             expiry: item.expiry_date ? item.expiry_date.substring(0, 7) : '',
             name: item.product_name,
             price: item.price,
+            purchase_price: parseFloat(item.purchase_price) || 0,
             quantity: item.quantity,
             tax_rate: item.tax_rate,
             total: item.total,
@@ -1484,6 +1478,7 @@ function isExpired(expiryStr) {
                     batch_no: batch.batch_no,
                     expiry: batch.expiry,
                     price: batch.price,
+                    purchase_price: parseFloat(batch.purchase_price) || 0,
                     tax_rate: selectedProduct.tax_rate,
                     stock: batch.stock,
                     schedule: selectedProduct.schedule
@@ -1673,7 +1668,7 @@ function isExpired(expiryStr) {
                 const btnHtml = expired
                     ? `<button type="button" class="btn btn-danger btn-sm px-3 rounded-pill fw-bold" onclick="alert('Item &quot;${s.name.replace(/"/g, '&quot;').replace(/'/g, "\\'")}&quot; is EXPIRED (Exp: ${b.expiry}) and CANNOT be sold!')"><i class="fas fa-ban me-1"></i>Expired</button>`
                     : `<button type="button" class="btn btn-success btn-sm px-3 rounded-pill fw-bold"
-                            onclick='addToCart({id:${s.id},batch_id:${b.batch_id},name:"${s.name.replace(/"/g,"&quot;")}",batch_no:"${b.batch_no}",expiry:"${b.expiry}",price:${b.price},tax_rate:${s.tax_rate},stock:${b.stock},schedule:"${(s.schedule || '').replace(/"/g,'&quot;')}"}); bootstrap.Modal.getInstance(document.getElementById("substituteModal")).hide();'>
+                            onclick='addToCart({id:${s.id},batch_id:${b.batch_id},name:"${s.name.replace(/"/g,"&quot;")}",batch_no:"${b.batch_no}",expiry:"${b.expiry}",price:${b.price},purchase_price:${parseFloat(b.purchase_price) || 0},tax_rate:${s.tax_rate},stock:${b.stock},schedule:"${(s.schedule || '').replace(/"/g,'&quot;')}"}); bootstrap.Modal.getInstance(document.getElementById("substituteModal")).hide();'>
                             + ADD
                         </button>`;
                 
@@ -1866,6 +1861,7 @@ function isExpired(expiryStr) {
                 batch_no: product.batch_no,
                 expiry: product.expiry,
                 price: product.price,
+                purchase_price: parseFloat(product.purchase_price) || 0,
                 tax_rate: product.tax_rate,
                 quantity: 1,
                 max_stock: product.stock
@@ -1914,6 +1910,7 @@ function isExpired(expiryStr) {
                     <td class="ps-4">
                         <div class="fw-bold text-dark small">${item.name}</div>
                         <div class="text-muted x-small">Exp: ${item.expiry}</div>
+                        <div class="below-cost-badge d-none mt-1"></div>
                     </td>
 
                     <td>
@@ -2315,9 +2312,130 @@ function isExpired(expiryStr) {
             const itemCount = cart.length;
             document.getElementById('cartItemCount').innerText = `${itemCount} item${itemCount !== 1 ? 's' : ''}`;
             document.getElementById('cartTotal').innerText = grandTotal.toFixed(2);
+
+            updateBelowCostIndicators(ratio);
         } catch (e) {
             console.error("Error in calculateGrandTotal:", e);
         }
+    }
+
+    function getDiscountRatio() {
+        const gross = cart.reduce((sum, item) => {
+            const price = parseFloat(item.price) || 0;
+            const qty = parseInt(item.quantity) || 0;
+            return sum + (price * qty);
+        }, 0);
+        const discount = parseFloat(document.getElementById('summaryDiscount')?.value) || 0;
+        if (gross <= 0) return 1;
+        return Math.max(0, (gross - discount) / gross);
+    }
+
+    function getBelowCostItems(discountRatio = null) {
+        const ratio = discountRatio !== null ? discountRatio : getDiscountRatio();
+        const flagged = [];
+        cart.forEach((item, index) => {
+            const purchasePrice = parseFloat(item.purchase_price) || 0;
+            const salePrice = parseFloat(item.price) || 0;
+            const qty = parseInt(item.quantity) || 0;
+            if (purchasePrice <= 0 || qty <= 0) return;
+
+            const effectiveSaleRate = salePrice * ratio;
+            if (effectiveSaleRate < purchasePrice - 0.005) {
+                const lossPerUnit = purchasePrice - effectiveSaleRate;
+                flagged.push({
+                    index,
+                    name: item.name,
+                    batch_no: item.batch_no || '—',
+                    quantity: qty,
+                    purchase_price: purchasePrice,
+                    effective_rate: effectiveSaleRate,
+                    loss_amount: lossPerUnit * qty
+                });
+            }
+        });
+        return flagged;
+    }
+
+    function updateBelowCostIndicators(discountRatio = null) {
+        const flagged = getBelowCostItems(discountRatio);
+        const flaggedByIndex = new Map(flagged.map(entry => [entry.index, entry]));
+
+        const rows = document.querySelectorAll('#posTable tbody tr');
+        rows.forEach((row, index) => {
+            const badge = row.querySelector('.below-cost-badge');
+            const entry = flaggedByIndex.get(index);
+            if (entry) {
+                row.classList.add('table-danger');
+                if (badge) {
+                    badge.classList.remove('d-none');
+                    badge.innerHTML = `<span class="badge bg-danger text-white x-small"><i class="fas fa-exclamation-triangle me-1"></i>Below P.Rate (₹${entry.purchase_price.toFixed(2)}) · Eff: ₹${entry.effective_rate.toFixed(2)}</span>`;
+                }
+            } else {
+                row.classList.remove('table-danger');
+                if (badge) {
+                    badge.classList.add('d-none');
+                    badge.innerHTML = '';
+                }
+            }
+        });
+
+        const banner = document.getElementById('belowCostBanner');
+        const bannerText = document.getElementById('belowCostBannerText');
+        if (banner && bannerText) {
+            if (flagged.length > 0) {
+                const totalLoss = flagged.reduce((sum, entry) => sum + entry.loss_amount, 0);
+                bannerText.textContent = ` ${flagged.length} item${flagged.length > 1 ? 's' : ''} purchase rate se kam par hain (Est. Loss: ₹${totalLoss.toFixed(2)}).`;
+                banner.classList.remove('d-none');
+            } else {
+                banner.classList.add('d-none');
+                bannerText.textContent = '';
+            }
+        }
+    }
+
+    function confirmBelowCostSale(flaggedItems) {
+        const modalEl = document.getElementById('belowCostWarningModal');
+        const tbody = document.getElementById('belowCostWarningBody');
+        const totalLossEl = document.getElementById('belowCostTotalLoss');
+        const proceedBtn = document.getElementById('btnProceedBelowCost');
+
+        if (!modalEl || !tbody || !totalLossEl || !proceedBtn) {
+            const lines = flaggedItems.map(
+                it => `${it.name} (B:${it.batch_no}) — P.Rate ₹${it.purchase_price.toFixed(2)}, Sale ₹${it.effective_rate.toFixed(2)}, Loss ₹${it.loss_amount.toFixed(2)}`
+            ).join('\n');
+            return Promise.resolve(confirm(`WARNING: Sale below purchase rate!\n\n${lines}\n\nKya aap fir bhi bill save karna chahte hain?`));
+        }
+
+        const totalLoss = flaggedItems.reduce((sum, entry) => sum + entry.loss_amount, 0);
+        tbody.innerHTML = flaggedItems.map(entry => `
+            <tr class="table-danger">
+                <td class="fw-semibold">${entry.name}</td>
+                <td>${formatBatchNumber(entry.batch_no)}</td>
+                <td class="text-center">${entry.quantity}</td>
+                <td class="text-end">₹${entry.purchase_price.toFixed(2)}</td>
+                <td class="text-end fw-semibold">₹${entry.effective_rate.toFixed(2)}</td>
+                <td class="text-end fw-bold text-danger">-₹${entry.loss_amount.toFixed(2)}</td>
+            </tr>
+        `).join('');
+        totalLossEl.textContent = `-₹${totalLoss.toFixed(2)}`;
+
+        return new Promise((resolve) => {
+            let confirmed = false;
+            const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+
+            const onProceed = () => {
+                confirmed = true;
+                modal.hide();
+            };
+            const onHidden = () => {
+                proceedBtn.removeEventListener('click', onProceed);
+                resolve(confirmed);
+            };
+
+            proceedBtn.addEventListener('click', onProceed, { once: true });
+            modalEl.addEventListener('hidden.bs.modal', onHidden, { once: true });
+            modal.show();
+        });
     }
 
     function calculateDiscount(changed) {
@@ -2409,6 +2527,15 @@ function isExpired(expiryStr) {
     async function completeOrder() {
         if (cart.length === 0) return alert('Bill is empty');
         if (!validatePatientDetails()) return;
+
+        // Warn user if any item's effective selling rate is below its purchase rate
+        const belowCostItems = getBelowCostItems();
+        if (belowCostItems.length > 0) {
+            const shouldProceed = await confirmBelowCostSale(belowCostItems);
+            if (!shouldProceed) {
+                return;
+            }
+        }
 
         const checkoutBtn = document.querySelector('.btn-success.btn-lg');
         if (checkoutBtn) { checkoutBtn.disabled = true; }

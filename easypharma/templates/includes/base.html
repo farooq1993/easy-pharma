@@ -335,6 +335,149 @@
         });
     </script>
 
+    {% if user.is_authenticated %}
+    <!-- Global Escape Navigation: 1x -> List Page, 2x (or on List/standalone page) -> Dashboard -->
+    <script>
+        (function() {
+            const DASHBOARD_URL = "{% url 'home' %}";
+            const LIST_ROUTES = [
+                [/^\/pos\/edit\/\d+$/, "{% url 'pos_list' %}"],
+                [/^\/pos$/, "{% url 'pos_list' %}"],
+                [/^\/pos\/returns\/(?:create|edit\/\d+)$/, "{% url 'pos_returns' %}"],
+                [/^\/edit\/\d+$/, "{% url 'purchase_list' %}"],
+                [/^\/entry$/, "{% url 'purchase_list' %}"],
+                [/^\/opening\/stock\/(?:entry|edit\/\d+)$/, "{% url 'opening_stock' %}"],
+                [/^\/products\/(?:add|edit\/\d+)$/, "{% url 'all-products' %}"],
+                [/^\/doctor\/(?:add|\d+\/edit)$/, "{% url 'doctor_list' %}"],
+                [/^\/accounting\/expenses\/(?:add|\d+\/edit)$/, "{% url 'expense_list' %}"],
+                [/^\/gst\/filings\/(?:add|\d+(?:\/edit|\/return(?:\/edit)?)?)$/, "{% url 'gst_filing_list' %}"],
+                [/^\/gst\/config$/, "{% url 'gst_dashboard' %}"],
+                [/^\/users\/(?:create|\d+\/(?:permissions|change-password))$/, "{% url 'user_management' %}"],
+                [/^\/admin\/pharmacy\/\d+$/, "{% url 'org_admin_dashboard' %}"],
+                [/^\/admin(?:user)?\/register-pharmacy$/i, "{% url 'org_admin_dashboard' %}"]
+            ];
+
+            let _escConsumedByPopup = false;
+            let _escNavTimer = null;
+            let _lastEscAt = 0;
+
+            function normalizePath(path) {
+                return (path || '/').replace(/\/+$/, '') || '/';
+            }
+
+            function isVisiblePopup(el) {
+                if (!el || el.hidden || el.classList.contains('d-none')) return false;
+                if (el.style && el.style.display === 'none') return false;
+                const cs = window.getComputedStyle(el);
+                if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+                return el.children.length > 0 && el.getBoundingClientRect().height > 0;
+            }
+
+            function hasOpenOverlayOrDropdown() {
+                if (document.querySelector('.modal.show, .offcanvas.show, .dropdown-menu.show, dialog[open]')) {
+                    return true;
+                }
+                const popupSelectors = [
+                    '.search-dropdown.open',
+                    '.qs-dropdown',
+                    '.er-results',
+                    '.ac-dropdown',
+                    '#searchResults',
+                    '#newSearchResults',
+                    '#supplierDropdown',
+                    '#patientSuggestions',
+                    '#batchResults',
+                    '#acDropdown',
+                    '.autocomplete-results'
+                ];
+                const nodes = document.querySelectorAll(popupSelectors.join(','));
+                for (let i = 0; i < nodes.length; i++) {
+                    if (isVisiblePopup(nodes[i])) return true;
+                }
+                return false;
+            }
+
+            function resolveListUrl(normPath) {
+                if (window.EP_ESC_LIST_URL) return window.EP_ESC_LIST_URL;
+                for (let i = 0; i < LIST_ROUTES.length; i++) {
+                    if (LIST_ROUTES[i][0].test(normPath)) {
+                        return LIST_ROUTES[i][1];
+                    }
+                }
+                return null;
+            }
+
+            function goTo(url) {
+                if (!url) return;
+                window.location.href = url;
+            }
+
+            document.addEventListener('keydown', function(e) {
+                if (e.key !== 'Escape') return;
+                _escConsumedByPopup = hasOpenOverlayOrDropdown();
+            }, true);
+
+            document.addEventListener('keydown', function(e) {
+                if (e.key !== 'Escape' || e.repeat) return;
+
+                const consumed = _escConsumedByPopup;
+                _escConsumedByPopup = false;
+
+                if (e.defaultPrevented || consumed) {
+                    clearTimeout(_escNavTimer);
+                    _escNavTimer = null;
+                    _lastEscAt = 0;
+                    return;
+                }
+
+                const normPath = normalizePath(window.location.pathname);
+                const dashNorm = normalizePath(DASHBOARD_URL);
+                if (normPath === dashNorm || normPath === '/' || normPath === '/logout') {
+                    return;
+                }
+
+                const nowTs = Date.now();
+                const isDoubleEsc = _lastEscAt > 0 && (nowTs - _lastEscAt) <= 400;
+                _lastEscAt = nowTs;
+
+                if (isDoubleEsc) {
+                    clearTimeout(_escNavTimer);
+                    _escNavTimer = null;
+                    _lastEscAt = 0;
+                    goTo(DASHBOARD_URL);
+                    return;
+                }
+
+                if (typeof window.epOnSingleEscape === 'function') {
+                    _escTimerNav(() => {
+                        if (!window.epOnSingleEscape()) {
+                            const listUrl = resolveListUrl(normPath);
+                            goTo(listUrl || DASHBOARD_URL);
+                        }
+                    });
+                    return;
+                }
+
+                const listUrl = resolveListUrl(normPath);
+                if (listUrl && normalizePath(listUrl) !== normPath) {
+                    _escTimerNav(() => goTo(listUrl));
+                    return;
+                }
+
+                goTo(DASHBOARD_URL);
+            }, false);
+
+            function _escTimerNav(cb) {
+                clearTimeout(_escNavTimer);
+                _escNavTimer = setTimeout(() => {
+                    _escNavTimer = null;
+                    cb();
+                }, 280);
+            }
+        })();
+    </script>
+    {% endif %}
+
     <!-- Global dynamic input uppercase formatter -->
     <script>
         // 1. Intercept programmatic value assignments globally

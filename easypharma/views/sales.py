@@ -242,6 +242,10 @@ class POSView(LoginRequiredMixin,View):
                 edit_invoice = SaleInvoice.objects.get(id=invoice_id, tenant=request.tenant)
                 items_qs = list(edit_invoice.items.select_related('product').all())
                 
+                # Get sale_type configuration so edit purchase_price matches sale unit
+                setup = GeneralSetup.objects.filter(tenant=request.tenant).only('sale_type').first()
+                sale_type = setup.sale_type if setup else 'unit'
+
                 # Batch fetch stock batches to avoid N+1 queries
                 prod_ids = [it.product_id for it in items_qs if it.product_id]
                 batch_nos = [it.batch_number for it in items_qs if it.batch_number]
@@ -251,13 +255,17 @@ class POSView(LoginRequiredMixin,View):
                         tenant=request.tenant,
                         product_id__in=prod_ids,
                         batch_number__in=batch_nos
-                    ).values('id', 'product_id', 'batch_number')
+                    ).values('id', 'product_id', 'batch_number', 'purchase_price')
                     for b in batches:
-                        batch_map[(b['product_id'], b['batch_number'])] = b['id']
+                        batch_map[(b['product_id'], b['batch_number'])] = b
 
                 items = []
                 for item in items_qs:
-                    b_id = batch_map.get((item.product_id, item.batch_number))
+                    b_info = batch_map.get((item.product_id, item.batch_number))
+                    b_id = b_info['id'] if b_info else None
+                    raw_pp = float(b_info['purchase_price'] or 0) if b_info else 0.0
+                    cf = item.product.conversion_factor or 1
+                    unit_pp = round(raw_pp, 2) if sale_type == 'strip' else round(raw_pp / cf, 2) if cf > 1 else round(raw_pp, 2)
                     items.append({
                         'product_id': item.product.id,
                         'batch_id': b_id,
@@ -266,6 +274,7 @@ class POSView(LoginRequiredMixin,View):
                         'expiry_date': item.expiry_date.strftime('%Y-%m-%d') if item.expiry_date else '',
                         'quantity': item.quantity,
                         'price': float(item.unit_price),
+                        'purchase_price': unit_pp,
                         'tax_rate': float(item.tax_percentage),
                         'total': float(item.total_amount),
                         'discount_percentage': float(item.discount_percentage or 0)
@@ -505,6 +514,7 @@ class POSView(LoginRequiredMixin,View):
                 }
                 sale_items = []
                 changed_batches = {}
+                below_cost_warnings = []
 
                 for item in items_data:
                     product = products_by_id.get(int(item['product_id']))
@@ -546,6 +556,21 @@ class POSView(LoginRequiredMixin,View):
 
                     if remaining_by_batch_id[batch.id] < qty_to_deduct:
                         raise Exception(f"Insufficient stock for {product.product_name}")
+
+                    # Check if effective selling rate is below purchase rate
+                    raw_pp = float(batch.purchase_price or 0)
+                    cf = product.conversion_factor or 1
+                    unit_purchase_price = raw_pp if sale_type == 'strip' else (raw_pp / cf if cf > 1 else raw_pp)
+                    effective_sale_rate = (actual_item_total / quantity) if quantity else 0.0
+                    if unit_purchase_price > 0 and effective_sale_rate < unit_purchase_price - 0.005:
+                        below_cost_warnings.append({
+                            'product_name': product.product_name,
+                            'batch_number': batch.batch_number,
+                            'quantity': quantity,
+                            'purchase_rate': round(unit_purchase_price, 2),
+                            'sale_rate': round(effective_sale_rate, 2),
+                            'loss_amount': round((unit_purchase_price - effective_sale_rate) * quantity, 2),
+                        })
 
                     sale_items.append(SaleItem(
                         tenant=request.tenant,
@@ -592,11 +617,20 @@ class POSView(LoginRequiredMixin,View):
                 except Exception:
                     pass  # Cache invalidation failure should never break the sale flow
 
+                if below_cost_warnings:
+                    logger.warning(
+                        'Below-purchase-rate sale saved tenant=%s invoice=%s items=%s',
+                        tenant_id,
+                        invoice.invoice_number,
+                        below_cost_warnings,
+                    )
+
                 return JsonResponse({
                     'success': True, 
                     'invoice_id': invoice.id, 
                     'invoice_number': invoice.invoice_number,
-                    'next_invoice_number': next_inv
+                    'next_invoice_number': next_inv,
+                    'below_cost_warnings': below_cost_warnings,
                 })
         except IntegrityError:
             logger.exception('POS sale failed due to a database integrity conflict for tenant=%s', tenant_id)
@@ -1287,7 +1321,7 @@ class ProductSearchAPI(LoginRequiredMixin,View):
                         tenant=request.tenant,
                         current_quantity__gt=0
                     ).only(
-                        'id', 'product_id', 'batch_number', 'expiry_date', 'current_quantity', 'sale_price', 'mrp'
+                        'id', 'product_id', 'batch_number', 'expiry_date', 'current_quantity', 'sale_price', 'mrp', 'purchase_price'
                     ).order_by('expiry_date')
                 )
             ).order_by('product_name')
@@ -1322,7 +1356,7 @@ class ProductSearchAPI(LoginRequiredMixin,View):
                         tenant=request.tenant,
                         current_quantity__gt=0
                     ).only(
-                        'id', 'product_id', 'batch_number', 'expiry_date', 'current_quantity', 'sale_price', 'mrp'
+                        'id', 'product_id', 'batch_number', 'expiry_date', 'current_quantity', 'sale_price', 'mrp', 'purchase_price'
                     ).order_by('expiry_date')
                 )
             ).only(
@@ -1354,8 +1388,10 @@ class ProductSearchAPI(LoginRequiredMixin,View):
                 
             batch_list = []
             for batch in batches:
+                raw_pp = float(batch.purchase_price or 0.0)
                 if sale_type == 'strip':
                     unit_price = float(batch.mrp) if batch.mrp else float(batch.sale_price or 0.0)
+                    unit_purchase_price = round(raw_pp, 2)
                     if cf > 1:
                         strips = batch.current_quantity // cf
                         stock_qty = strips if strips > 0 else batch.current_quantity
@@ -1369,8 +1405,10 @@ class ProductSearchAPI(LoginRequiredMixin,View):
                             unit_price = float(batch.sale_price)
                         else:
                             unit_price = 0.0
+                        unit_purchase_price = round(raw_pp / cf, 2)
                     else:
                         unit_price = float(batch.mrp) if batch.mrp else float(batch.sale_price or 0.0)
+                        unit_purchase_price = round(raw_pp, 2)
                     stock_qty = batch.current_quantity
                 
                 batch_list.append({
@@ -1379,6 +1417,7 @@ class ProductSearchAPI(LoginRequiredMixin,View):
                     'expiry': batch.expiry_date.strftime('%m/%y') if batch.expiry_date else 'N/A',
                     'stock': stock_qty,
                     'price': unit_price,
+                    'purchase_price': unit_purchase_price,
                     'mrp_pack': float(batch.mrp) if batch.mrp else 0.0
                 })
             
@@ -1537,8 +1576,10 @@ class SubstituteSearchAPI(LoginRequiredMixin,View):
             batch_list = []
             for batch in batches:
                 cf = p.conversion_factor or 1
+                raw_pp = float(batch.purchase_price or 0.0)
                 if sale_type == 'strip':
                     unit_price = float(batch.mrp) if batch.mrp else float(batch.sale_price or 0.0)
+                    unit_purchase_price = round(raw_pp, 2)
                     stock_qty = int(batch.current_quantity / cf) if cf > 1 else batch.current_quantity
                 else:
                     if cf > 1:
@@ -1548,8 +1589,10 @@ class SubstituteSearchAPI(LoginRequiredMixin,View):
                             unit_price = float(batch.sale_price)
                         else:
                             unit_price = 0.0
+                        unit_purchase_price = round(raw_pp / cf, 2)
                     else:
                         unit_price = float(batch.mrp) if batch.mrp else float(batch.sale_price or 0.0)
+                        unit_purchase_price = round(raw_pp, 2)
                     stock_qty = batch.current_quantity
                 batch_list.append({
                     'batch_id': batch.id,
@@ -1557,6 +1600,7 @@ class SubstituteSearchAPI(LoginRequiredMixin,View):
                     'expiry': batch.expiry_date.strftime('%m/%y'),
                     'stock': stock_qty,
                     'price': unit_price,
+                    'purchase_price': unit_purchase_price,
                 })
             
             data.append({

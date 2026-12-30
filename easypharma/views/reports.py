@@ -699,27 +699,43 @@ class ProfitReportView(LoginRequiredMixin,View):
             for doctor in DoctorModel.objects.filter(tenant=request.tenant).values('name', 'doctor_commission')
         }
 
+        from easypharma.models.general_setup import GeneralSetup
+        setup = GeneralSetup.objects.filter(tenant=request.tenant).only('sale_type').first()
+        sale_type = setup.sale_type if setup else 'unit'
+
+        # Prefetch stock batches in bulk to avoid N+1 queries
+        sale_items_list = list(sale_items)
+        prod_ids = {item.product_id for item in sale_items_list if item.product_id}
+        batch_nos = {item.batch_number for item in sale_items_list if item.batch_number}
+        batch_map = {}
+        if prod_ids and batch_nos:
+            for b in StockBatch.objects.filter(
+                tenant=request.tenant,
+                product_id__in=prod_ids,
+                batch_number__in=batch_nos
+            ):
+                batch_map[(b.product_id, b.batch_number)] = b
+
         cost_by_date = {}
         profit_by_date = {}
-        for item in sale_items:
+        below_cost_items_by_date = {}
+        below_cost_bills_by_date = {}
+        below_cost_loss_by_date = {}
+        below_cost_sales = []
+        below_cost_bill_ids = set()
+
+        for item in sale_items_list:
             sale_date = item.sale_invoice.created_at.date()
             batch_cost = Decimal('0')
-            batch_mrp = Decimal('0')
             if item.batch_number:
-                batch = StockBatch.objects.filter(
-                    tenant=request.tenant,
-                    product=item.product,
-                    batch_number=item.batch_number
-                ).first()
-                if batch:
-                    if batch.purchase_price is not None:
-                        batch_cost = batch.purchase_price
-                    if batch.mrp is not None:
-                        batch_mrp = batch.mrp
+                batch = batch_map.get((item.product_id, item.batch_number))
+                if batch and batch.purchase_price is not None:
+                    batch_cost = Decimal(str(batch.purchase_price))
 
             conv_factor = Decimal(str(item.product.conversion_factor or 1))
-            unit_cost = batch_cost / conv_factor
-            item_cost = unit_cost * item.quantity
+            unit_cost = batch_cost if sale_type == 'strip' else (batch_cost / conv_factor)
+            qty = Decimal(str(item.quantity or 0))
+            item_cost = unit_cost * qty
             
             # Deduct commission per item proportional to total_amount
             doc_name = (item.sale_invoice.doctor_name or '').strip().casefold()
@@ -734,6 +750,30 @@ class ProfitReportView(LoginRequiredMixin,View):
                             profit_by_date.get(sale_date, Decimal('0'))
                             + (sale_value - item_cost)
                         )
+
+            # Detect below-purchase-rate sale mistake (effective rate after discount < purchase rate)
+            effective_sale_rate = (sale_value / qty) if qty > 0 else Decimal('0')
+            if unit_cost > Decimal('0') and effective_sale_rate < unit_cost - Decimal('0.01'):
+                item_loss = (unit_cost - effective_sale_rate) * qty
+                below_cost_items_by_date[sale_date] = below_cost_items_by_date.get(sale_date, 0) + 1
+                below_cost_bills_by_date.setdefault(sale_date, set()).add(item.sale_invoice_id)
+                below_cost_loss_by_date[sale_date] = below_cost_loss_by_date.get(sale_date, Decimal('0')) + item_loss
+                below_cost_bill_ids.add(item.sale_invoice_id)
+                below_cost_sales.append({
+                    'date': sale_date,
+                    'invoice_number': item.sale_invoice.invoice_number,
+                    'customer': item.sale_invoice.patient_name or (
+                        item.sale_invoice.customer.name if item.sale_invoice.customer else 'Walk-in'
+                    ),
+                    'product_name': item.product.product_name,
+                    'batch_number': item.batch_number or '—',
+                    'quantity': item.quantity,
+                    'purchase_rate': unit_cost.quantize(Decimal('0.01')),
+                    'sale_rate': effective_sale_rate.quantize(Decimal('0.01')),
+                    'loss_amount': item_loss.quantize(Decimal('0.01')),
+                })
+
+        below_cost_sales.sort(key=lambda x: (x['date'], x['invoice_number']), reverse=True)
 
         # Daily profit data
         daily_profit = []
@@ -754,6 +794,9 @@ class ProfitReportView(LoginRequiredMixin,View):
                 'cost': cost,
                 'profit': profit,
                 'tax': (day_sales['total'] or Decimal('0')) - (day_sales['subtotal'] or Decimal('0')),
+                'below_cost_items': below_cost_items_by_date.get(current_date, 0),
+                'below_cost_bills': len(below_cost_bills_by_date.get(current_date, set())),
+                'below_cost_loss': below_cost_loss_by_date.get(current_date, Decimal('0')).quantize(Decimal('0.01')),
             })
 
             current_date += timedelta(days=1)
@@ -763,6 +806,9 @@ class ProfitReportView(LoginRequiredMixin,View):
         total_cost = sum(d['cost'] for d in daily_profit)
         total_profit = sum(d['profit'] for d in daily_profit)
         profit_margin = ((total_profit / total_revenue) * 100 if total_revenue > 0 else 0)
+        total_below_cost_items = len(below_cost_sales)
+        total_below_cost_bills = len(below_cost_bill_ids)
+        total_below_cost_loss = sum((s['loss_amount'] for s in below_cost_sales), Decimal('0.00'))
 
         context = {
             'start_date': start_date,
@@ -772,6 +818,10 @@ class ProfitReportView(LoginRequiredMixin,View):
             'total_cost': total_cost,
             'total_profit': total_profit,
             'profit_margin': round(profit_margin, 2),
+            'below_cost_sales': below_cost_sales,
+            'total_below_cost_items': total_below_cost_items,
+            'total_below_cost_bills': total_below_cost_bills,
+            'total_below_cost_loss': total_below_cost_loss,
         }
         if request.GET.get('pdf') == '1':
             return render_to_pdf(self.template_name, context, filename="profit_report.pdf")
@@ -2074,13 +2124,18 @@ class SaleBillWiseProfit(LoginRequiredMixin,View):
                         'product__batches',
                         queryset=StockBatch.objects.filter(
                             tenant=request.tenant,
-                            current_quantity__gt=0,
                         ).order_by('-expiry_date'),
-                        to_attr='active_batches'
+                        to_attr='all_tenant_batches'
                     )
                 )
             )
         ).order_by('created_at')
+
+        from easypharma.models.general_setup import GeneralSetup
+        setup = GeneralSetup.objects.filter(tenant=request.tenant).only('sale_type').first()
+        sale_type = setup.sale_type if setup else 'unit'
+
+        only_below_cost = request.GET.get('below_cost') == '1'
 
         doctor_commissions = {
             doctor['name'].casefold(): Decimal(str(doctor['doctor_commission'])) if doctor['doctor_commission'] else Decimal('0.00')
@@ -2088,30 +2143,54 @@ class SaleBillWiseProfit(LoginRequiredMixin,View):
         }
 
         bill_rows = []
+        below_cost_bills_count = 0
+        below_cost_items_count = 0
+        total_below_cost_loss = Decimal('0.00')
+
         for invoice in sales:
             total_sale = Decimal('0')
             total_cost = Decimal('0')
+            below_cost_items = []
+            bill_below_cost_loss = Decimal('0.00')
 
             for item in invoice.items.all():
-                total_sale += Decimal(str(item.total_amount))
+                item_sale = Decimal(str(item.total_amount))
+                total_sale += item_sale
 
                 purchase_price = Decimal('0')
-                active_batches = getattr(item.product, 'active_batches', [])
+                all_batches = getattr(item.product, 'all_tenant_batches', [])
 
                 if item.batch_number:
                     matched = next(
-                        (b for b in active_batches if b.batch_number == item.batch_number),
+                        (b for b in all_batches if b.batch_number == item.batch_number),
                         None
                     )
-                    if matched:
+                    if matched and matched.purchase_price is not None:
                         purchase_price = Decimal(str(matched.purchase_price))
 
-                if purchase_price == Decimal('0') and active_batches:
-                    purchase_price = Decimal(str(active_batches[0].purchase_price))
+                if purchase_price == Decimal('0'):
+                    active_fallback = next((b for b in all_batches if b.current_quantity > 0 and b.purchase_price is not None), None)
+                    if active_fallback:
+                        purchase_price = Decimal(str(active_fallback.purchase_price))
 
                 conversion = Decimal(str(item.product.conversion_factor or 1))
-                unit_purchase_price = purchase_price / conversion
-                total_cost += unit_purchase_price * Decimal(str(item.quantity))
+                unit_purchase_price = purchase_price if sale_type == 'strip' else (purchase_price / conversion)
+                qty = Decimal(str(item.quantity or 0))
+                total_cost += unit_purchase_price * qty
+
+                # Check if effective sale rate (after bill discount) is below purchase rate
+                effective_sale_rate = (item_sale / qty) if qty > 0 else Decimal('0')
+                if unit_purchase_price > Decimal('0') and effective_sale_rate < unit_purchase_price - Decimal('0.01'):
+                    item_loss = (unit_purchase_price - effective_sale_rate) * qty
+                    bill_below_cost_loss += item_loss
+                    below_cost_items.append({
+                        'product_name': item.product.product_name,
+                        'batch_number': item.batch_number or '—',
+                        'quantity': item.quantity,
+                        'purchase_rate': unit_purchase_price.quantize(Decimal('0.01')),
+                        'sale_rate': effective_sale_rate.quantize(Decimal('0.01')),
+                        'loss_amount': item_loss.quantize(Decimal('0.01')),
+                    })
 
             # Deduct doctor commission
             doc_name = (invoice.doctor_name or '').strip().casefold()
@@ -2120,6 +2199,11 @@ class SaleBillWiseProfit(LoginRequiredMixin,View):
             total_cost += comm
 
             profit = total_sale - total_cost
+            has_below_cost = len(below_cost_items) > 0
+            if has_below_cost:
+                below_cost_bills_count += 1
+                below_cost_items_count += len(below_cost_items)
+                total_below_cost_loss += bill_below_cost_loss
 
             bill_rows.append({
                 'invoice_number': invoice.invoice_number,
@@ -2134,20 +2218,30 @@ class SaleBillWiseProfit(LoginRequiredMixin,View):
                     (profit / total_sale * 100).quantize(Decimal('0.1'))
                     if total_sale else Decimal('0')
                 ),
+                'has_below_cost': has_below_cost,
+                'below_cost_items': below_cost_items,
+                'below_cost_count': len(below_cost_items),
+                'below_cost_loss': bill_below_cost_loss.quantize(Decimal('0.01')),
             })
 
-        grand_sale   = sum(r['total_sale'] for r in bill_rows)
-        grand_cost   = sum(r['total_cost'] for r in bill_rows)
-        grand_profit = sum(r['profit']     for r in bill_rows)
+        displayed_rows = [r for r in bill_rows if r['has_below_cost']] if only_below_cost else bill_rows
+        grand_sale   = sum((r['total_sale'] for r in displayed_rows), Decimal('0.00'))
+        grand_cost   = sum((r['total_cost'] for r in displayed_rows), Decimal('0.00'))
+        grand_profit = sum((r['profit']     for r in displayed_rows), Decimal('0.00'))
 
         context = {
-            'date_from':    date_from.strftime('%Y-%m-%d'),
-            'date_to':      date_to.strftime('%Y-%m-%d'),
-            'bill_rows':    bill_rows,
-            'grand_sale':   grand_sale,
-            'grand_cost':   grand_cost,
-            'grand_profit': grand_profit,
-            'pharmacy':     request.tenant,
+            'date_from':              date_from.strftime('%Y-%m-%d'),
+            'date_to':                date_to.strftime('%Y-%m-%d'),
+            'bill_rows':              displayed_rows,
+            'grand_sale':             grand_sale,
+            'grand_cost':             grand_cost,
+            'grand_profit':           grand_profit,
+            'pharmacy':               request.tenant,
+            'only_below_cost':        only_below_cost,
+            'below_cost_bills_count': below_cost_bills_count,
+            'below_cost_items_count': below_cost_items_count,
+            'total_below_cost_loss':  total_below_cost_loss.quantize(Decimal('0.01')),
+            'total_all_bills_count':  len(bill_rows),
         }
 
         return render(request, self.template_name, context)

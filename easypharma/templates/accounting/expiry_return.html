@@ -647,7 +647,10 @@
     $('supplier_id').addEventListener('change', loadBills);
     $('batchSearch').addEventListener('input', onSearch);
     $('batchSearch').addEventListener('keydown', e => {
-        if (e.key === 'Escape') return closeResults();
+        if (e.key === 'Escape') {
+            if (!$('batchResults').hidden) e.preventDefault();
+            return closeResults();
+        }
         if (e.key === 'Enter') { e.preventDefault(); return addBatch(results[activeResult]); }
         if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && results.length) {
             e.preventDefault();
@@ -696,6 +699,14 @@
     window.addEventListener('beforeunload', e => {
         if (items.length && !saving) { e.preventDefault(); e.returnValue = ''; }
     });
+
+    window.epOnSingleEscape = () => {
+        if (!$('composeView').hidden) {
+            showCompose(false);
+            return true;
+        }
+        return false;
+    };
 
     filterRegister();
     renderItems();

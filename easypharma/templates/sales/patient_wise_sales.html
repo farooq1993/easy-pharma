@@ -519,6 +519,7 @@
             if (act) { act.click(); }
             else if (searchInput.value.trim()) { closeDropdown(); doSearch(searchInput.value.trim()); }
         } else if (e.key === 'Escape') {
+            e.preventDefault();
             closeDropdown();
         }
     });

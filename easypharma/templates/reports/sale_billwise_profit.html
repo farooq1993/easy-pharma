@@ -67,9 +67,38 @@
           <a href="?date_from={% now "Y-m-d" %}&date_to={% now "Y-m-d" %}"
              class="btn btn-outline-secondary btn-sm">Today</a>
         </div>
+        <div class="col-auto ms-auto">
+          <div class="btn-group btn-group-sm" role="group">
+            <a href="?date_from={{ date_from }}&date_to={{ date_to }}"
+               class="btn {% if not only_below_cost %}btn-dark{% else %}btn-outline-dark{% endif %}">
+              All Bills ({{ total_all_bills_count }})
+            </a>
+            <a href="?date_from={{ date_from }}&date_to={{ date_to }}&below_cost=1"
+               class="btn {% if only_below_cost %}btn-danger{% else %}btn-outline-danger{% endif %}">
+              <i class="fas fa-exclamation-triangle me-1"></i>Below Cost ({{ below_cost_bills_count }})
+            </a>
+          </div>
+        </div>
       </form>
     </div>
   </div>
+
+  {% if below_cost_bills_count > 0 %}
+  <div class="alert alert-danger d-flex align-items-center justify-content-between flex-wrap gap-2 py-2 mb-3">
+    <div>
+      <i class="fas fa-exclamation-triangle me-2"></i>
+      <strong>Below Purchase Rate Alert:</strong>
+      {{ below_cost_items_count }} item{{ below_cost_items_count|pluralize }} in
+      {{ below_cost_bills_count }} bill{{ below_cost_bills_count|pluralize }} sold below purchase rate.
+      Estimated Mistake Loss: <strong>&#8377; {{ total_below_cost_loss }}</strong>
+    </div>
+    {% if not only_below_cost %}
+    <a href="?date_from={{ date_from }}&date_to={{ date_to }}&below_cost=1" class="btn btn-sm btn-danger">
+      Show Only Mistakes
+    </a>
+    {% endif %}
+  </div>
+  {% endif %}
 
   <!-- Summary Cards -->
   <div class="row g-3 mb-4">
@@ -133,11 +162,12 @@
                 <th class="text-end">Cost Amt (&#8377;)</th>
                 <th class="text-end">Profit (&#8377;)</th>
                 <th class="text-end">Margin %</th>
+                <th class="text-center">Below Cost</th>
               </tr>
             </thead>
             <tbody>
               {% for row in bill_rows %}
-              <tr>
+              <tr class="{% if row.has_below_cost %}table-danger{% endif %}">
                 <td class="text-muted">{{ forloop.counter }}</td>
                 <td class="fw-semibold">{{ row.invoice_number }}</td>
                 <td>{{ row.date }}</td>
@@ -150,7 +180,51 @@
                 <td class="text-end {% if row.profit_pct >= 0 %}text-success{% else %}text-danger{% endif %}">
                   {{ row.profit_pct }}%
                 </td>
+                <td class="text-center">
+                  {% if row.has_below_cost %}
+                  <span class="badge bg-danger">
+                    <i class="fas fa-exclamation-triangle me-1"></i>{{ row.below_cost_count }} item{{ row.below_cost_count|pluralize }} (-&#8377;{{ row.below_cost_loss }})
+                  </span>
+                  {% else %}
+                  <span class="text-muted">—</span>
+                  {% endif %}
+                </td>
               </tr>
+              {% if row.has_below_cost %}
+              <tr class="table-light">
+                <td colspan="9" class="py-2 ps-4">
+                  <div class="small fw-semibold text-danger mb-1">
+                    <i class="fas fa-info-circle me-1"></i>Below Purchase Rate Items in {{ row.invoice_number }}:
+                  </div>
+                  <div class="table-responsive">
+                    <table class="table table-sm table-bordered mb-0 small bg-white">
+                      <thead class="table-light">
+                        <tr>
+                          <th>Medicine</th>
+                          <th>Batch</th>
+                          <th class="text-center">Qty</th>
+                          <th class="text-end">Purchase Rate (&#8377;)</th>
+                          <th class="text-end">Sold Rate (&#8377;)</th>
+                          <th class="text-end text-danger">Loss (&#8377;)</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {% for item in row.below_cost_items %}
+                        <tr>
+                          <td class="fw-semibold">{{ item.product_name }}</td>
+                          <td>{{ item.batch_number }}</td>
+                          <td class="text-center">{{ item.quantity }}</td>
+                          <td class="text-end">{{ item.purchase_rate }}</td>
+                          <td class="text-end fw-semibold">{{ item.sale_rate }}</td>
+                          <td class="text-end fw-bold text-danger">-{{ item.loss_amount }}</td>
+                        </tr>
+                        {% endfor %}
+                      </tbody>
+                    </table>
+                  </div>
+                </td>
+              </tr>
+              {% endif %}
               {% endfor %}
             </tbody>
             <tfoot class="table-secondary fw-bold">
@@ -161,7 +235,7 @@
                 <td class="text-end {% if grand_profit >= 0 %}text-success{% else %}text-danger{% endif %}">
                   {% if grand_profit >= 0 %}+{% endif %}{{ grand_profit }}
                 </td>
-                <td></td>
+                <td colspan="2"></td>
               </tr>
             </tfoot>
           </table>

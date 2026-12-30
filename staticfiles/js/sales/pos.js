@@ -1,4 +1,4 @@
-    function isExpired(expiryStr) {
+function isExpired(expiryStr) {
         if (!expiryStr || expiryStr === '—') return false;
         const today = new Date();
         const currentYear = today.getFullYear();
@@ -31,8 +31,318 @@
 
     const pharmacyInfo = window.POS_CONFIG?.pharmacyInfo || {};
     const tenantCity = window.POS_CONFIG?.tenantCity || "";
+    let defaultDoctorName = window.POS_CONFIG?.defaultDoctorName || "";
 
     const printSetup = window.POS_CONFIG?.printSetup || {};
+    const PATIENT_NAME_DIRECTORY_TTL_MS = 2 * 24 * 60 * 60 * 1000;
+    const patientNameDirectoryStorageKey =
+        `easypharma:patient-names:v1:${window.POS_CONFIG?.tenantId || 'unknown'}`;
+    let patientNameDirectory = [];
+    let patientNameDirectoryReady = false;
+    let pendingPatientNames = [];
+
+    function normalizePatientNames(names) {
+        const uniqueNames = new Map();
+        names.forEach((value) => {
+            const name = typeof value === 'string' ? value.trim() : '';
+            if (name && !uniqueNames.has(name.toLowerCase())) {
+                uniqueNames.set(name.toLowerCase(), name);
+            }
+        });
+        return Array.from(uniqueNames.values());
+    }
+
+    function storePatientNameDirectory(names) {
+        patientNameDirectory = normalizePatientNames([...names, ...pendingPatientNames]);
+        pendingPatientNames = [];
+        patientNameDirectoryReady = true;
+        try {
+            window.localStorage.setItem(patientNameDirectoryStorageKey, JSON.stringify({
+                names: patientNameDirectory,
+                expiresAt: Date.now() + PATIENT_NAME_DIRECTORY_TTL_MS,
+            }));
+        } catch (error) {
+            console.warn('Unable to cache patient names in this browser.', error);
+        }
+    }
+
+    function loadPatientNameDirectory() {
+        try {
+            const serialized = window.localStorage.getItem(patientNameDirectoryStorageKey);
+            if (!serialized) return false;
+
+            const cached = JSON.parse(serialized);
+            if (
+                !cached ||
+                !Array.isArray(cached.names) ||
+                !Number.isFinite(cached.expiresAt) ||
+                cached.expiresAt <= Date.now()
+            ) {
+                window.localStorage.removeItem(patientNameDirectoryStorageKey);
+                return false;
+            }
+
+            patientNameDirectory = normalizePatientNames(cached.names);
+            patientNameDirectoryReady = true;
+            return true;
+        } catch (error) {
+            console.warn('Unable to read cached patient names from this browser.', error);
+            return false;
+        }
+    }
+
+    function primePatientNameDirectory() {
+        if (loadPatientNameDirectory()) return;
+
+        const searchUrl = window.POS_CONFIG?.patientSearchUrl || '/api/pos/patient-search/';
+        fetch(`${searchUrl}?directory=1`)
+            .then((response) => {
+                if (!response.ok) {
+                    throw new Error(`Patient directory request failed with status ${response.status}`);
+                }
+                return response.json();
+            })
+            .then((data) => {
+                if (!Array.isArray(data.names)) {
+                    throw new Error('Patient directory response did not contain a names list.');
+                }
+                storePatientNameDirectory(data.names);
+            })
+            .catch((error) => {
+                console.warn('Unable to preload patient names.', error);
+            });
+    }
+
+    function rememberPatientName(value) {
+        const name = typeof value === 'string' ? value.trim() : '';
+        if (!name) return;
+        if (!patientNameDirectoryReady) {
+            pendingPatientNames.push(name);
+            return;
+        }
+        storePatientNameDirectory([...patientNameDirectory, name]);
+    }
+
+    function initializePatientAutocomplete() {
+        const input = document.getElementById('patientName');
+        const list = document.getElementById('patientNameSuggestions');
+        const addressInput = document.getElementById('patientAddress');
+        const phoneInput = document.getElementById('patientPhone');
+        if (!input || !list) return;
+
+        primePatientNameDirectory();
+
+        let debounceTimer = null;
+        let requestSequence = 0;
+        let searchController = null;
+        let cachedQuery = '';
+        let cachedPatients = [];
+        let cachedHasMore = false;
+        let lastTypedQuery = '';
+        let suggestions = [];
+        let activeIndex = -1;
+
+        function closeSuggestions() {
+            list.hidden = true;
+            list.replaceChildren();
+            input.setAttribute('aria-expanded', 'false');
+            input.removeAttribute('aria-activedescendant');
+            suggestions = [];
+            activeIndex = -1;
+        }
+
+        function showMessage(message) {
+            const messageElement = document.createElement('div');
+            messageElement.className = 'patient-suggestion-message';
+            messageElement.textContent = message;
+            list.replaceChildren(messageElement);
+            list.hidden = false;
+            input.setAttribute('aria-expanded', 'true');
+            input.removeAttribute('aria-activedescendant');
+        }
+
+        function setActiveSuggestion(index) {
+            activeIndex = index;
+            const buttons = list.querySelectorAll('.patient-suggestion-item');
+            buttons.forEach((button, buttonIndex) => {
+                const isActive = buttonIndex === activeIndex;
+                button.classList.toggle('active', isActive);
+                button.setAttribute('aria-selected', String(isActive));
+            });
+            const activeButton = buttons[activeIndex];
+            if (activeButton) {
+                input.setAttribute('aria-activedescendant', activeButton.id);
+                activeButton.scrollIntoView({ block: 'nearest' });
+            } else {
+                input.removeAttribute('aria-activedescendant');
+            }
+        }
+
+        function selectSuggestion(patient) {
+            input.value = patient.name;
+            if (addressInput) addressInput.value = patient.address || tenantCity;
+            if (phoneInput) phoneInput.value = patient.phone || '';
+            input.classList.remove('is-invalid');
+            if (addressInput) addressInput.classList.remove('is-invalid');
+            closeSuggestions();
+
+            [input, addressInput, phoneInput].filter(Boolean).forEach((field) => {
+                field.dispatchEvent(new Event('change', { bubbles: true }));
+            });
+        }
+
+        function renderSuggestions(patients) {
+            suggestions = patients;
+            activeIndex = -1;
+            list.replaceChildren();
+
+            if (!suggestions.length) {
+                // Naya naam hai to koi message nahi, list band
+                closeSuggestions();
+                return;
+            }
+
+            suggestions.forEach((patient, index) => {
+                const option = document.createElement('button');
+                option.type = 'button';
+                option.id = `patient-suggestion-${index}`;
+                option.className = 'patient-suggestion-item';
+                option.setAttribute('role', 'option');
+                option.setAttribute('aria-selected', 'false');
+
+                const name = document.createElement('span');
+                name.className = 'patient-suggestion-name';
+                name.textContent = patient.name;
+                option.appendChild(name);
+
+                const metaText = [patient.phone, patient.address].filter(Boolean).join(' · ');
+                if (metaText) {
+                    const meta = document.createElement('span');
+                    meta.className = 'patient-suggestion-meta';
+                    meta.textContent = metaText;
+                    option.appendChild(meta);
+                }
+
+                option.addEventListener('mousedown', (event) => event.preventDefault());
+                option.addEventListener('click', () => selectSuggestion(patient));
+                list.appendChild(option);
+            });
+
+            list.hidden = false;
+            input.setAttribute('aria-expanded', 'true');
+        }
+
+        input.addEventListener('input', () => {
+            window.clearTimeout(debounceTimer);
+            const query = input.value.trim();
+            const sequence = ++requestSequence;
+            const normalizedQuery = query.toLowerCase();
+            if (!normalizedQuery.startsWith(lastTypedQuery.toLowerCase())) {
+                cachedQuery = '';
+                cachedPatients = [];
+                cachedHasMore = false;
+            }
+            lastTypedQuery = query;
+            if (searchController) {
+                searchController.abort();
+                searchController = null;
+            }
+            suggestions = [];
+            activeIndex = -1;
+            if (query.length < 2) {
+                closeSuggestions();
+                return;
+            }
+
+            if (patientNameDirectory.length > 0) {
+                const localMatches = patientNameDirectory
+                    .filter((name) => name.toLowerCase().startsWith(normalizedQuery))
+                    .slice(0, 10)
+                    .map((name) => ({ name }));
+                cachedQuery = query;
+                cachedPatients = localMatches;
+                cachedHasMore = false;
+                renderSuggestions(localMatches);
+                return;
+            }
+
+            const normalizedCachedQuery = cachedQuery.toLowerCase();
+            if (
+                cachedQuery &&
+                normalizedQuery.startsWith(normalizedCachedQuery) &&
+                !cachedHasMore
+            ) {
+                renderSuggestions(cachedPatients.filter((patient) =>
+                    patient.name.toLowerCase().startsWith(normalizedQuery)
+                ));
+                return;
+            }
+
+            showMessage('Searching saved patients…');
+            debounceTimer = window.setTimeout(async () => {
+                const controller = new AbortController();
+                searchController = controller;
+                try {
+                    const searchUrl = window.POS_CONFIG?.patientSearchUrl || '/api/pos/patient-search/';
+                    const response = await fetch(
+                        `${searchUrl}?q=${encodeURIComponent(query)}`,
+                        { signal: controller.signal },
+                    );
+                    if (!response.ok) {
+                        throw new Error(`Patient search failed with status ${response.status}`);
+                    }
+                    const data = await response.json();
+                    if (sequence !== requestSequence || input.value.trim() !== query) return;
+                    cachedQuery = query;
+                    cachedPatients = Array.isArray(data.patients) ? data.patients : [];
+                    cachedHasMore = Boolean(data.has_more);
+                    renderSuggestions(cachedPatients);
+                } catch (error) {
+                    if (sequence !== requestSequence || error.name === 'AbortError') return;
+                    console.error('Unable to load saved patient suggestions.', error);
+                    showMessage('Unable to load saved patients. You can still enter a new name.');
+                } finally {
+                    if (searchController === controller) searchController = null;
+                }
+            }, 220);
+        });
+
+        input.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape' && !list.hidden) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                closeSuggestions();
+                return;
+            }
+            if (!suggestions.length) return;
+
+            if (event.key === 'ArrowDown') {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                setActiveSuggestion((activeIndex + 1) % suggestions.length);
+            } else if (event.key === 'ArrowUp') {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                setActiveSuggestion((activeIndex - 1 + suggestions.length) % suggestions.length);
+            } else if (event.key === 'Enter') {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                selectSuggestion(suggestions[activeIndex >= 0 ? activeIndex : 0]);
+            }
+        });
+
+        // Tab se agle field me jaane par bhi list band ho
+        input.parentElement.addEventListener('focusout', (event) => {
+            if (input.parentElement.contains(event.relatedTarget)) return;
+            window.clearTimeout(debounceTimer);
+            requestSequence++;
+            closeSuggestions();
+        });
+
+        document.addEventListener('click', (event) => {
+            if (!input.parentElement.contains(event.target)) closeSuggestions();
+        });
+    }
 
     function getCookie(name) {
         let cookieValue = null;
@@ -83,6 +393,112 @@
             setTimeout(() => toast.remove(), 500);
         }, 4000);
     }
+
+    function initializeDoctorQuickAdd() {
+        const form = document.getElementById('quickAddDoctorForm');
+        const nameInput = document.getElementById('quickDoctorName');
+        const phoneInput = document.getElementById('quickDoctorPhone');
+        const emailInput = document.getElementById('quickDoctorEmail');
+        const qualificationInput = document.getElementById('quickDoctorQualification');
+        const specializationInput = document.getElementById('quickDoctorSpecialization');
+        const commissionInput = document.getElementById('quickDoctorCommission');
+        const defaultInput = document.getElementById('quickDoctorDefault');
+        const errorElement = document.getElementById('quickDoctorError');
+        const submitButton = document.getElementById('quickDoctorSubmit');
+        const doctorInput = document.getElementById('doctorName');
+        const doctorList = document.getElementById('doctorList');
+        const modalElement = document.getElementById('quickAddDoctorModal');
+        if (
+            !form || !nameInput || !phoneInput || !emailInput || !qualificationInput ||
+            !specializationInput || !commissionInput || !defaultInput || !errorElement ||
+            !submitButton || !doctorInput || !doctorList || !modalElement
+        ) return;
+
+        form.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            const name = nameInput.value.trim();
+            if (!name) {
+                nameInput.reportValidity();
+                return;
+            }
+
+            errorElement.hidden = true;
+            errorElement.textContent = '';
+            const existingDoctor = Array.from(doctorList.options).find(
+                (option) => option.value.trim().toLowerCase() === name.toLowerCase()
+            );
+            if (existingDoctor) {
+                doctorInput.value = existingDoctor.value;
+                doctorInput.dispatchEvent(new Event('input', { bubbles: true }));
+                doctorInput.dispatchEvent(new Event('change', { bubbles: true }));
+                if (typeof saveCurrentState === 'function') {
+                    saveCurrentState();
+                    savePosDraft();
+                }
+                bootstrap.Modal.getOrCreateInstance(modalElement).hide();
+                form.reset();
+                showToast('Doctor already exists and has been selected.', 'info');
+                return;
+            }
+
+            submitButton.disabled = true;
+            try {
+                const config = window.POS_CONFIG || {};
+                const doctorData = {
+                    name,
+                    phone: phoneInput.value.trim(),
+                    email: emailInput.value.trim(),
+                    qualification: qualificationInput.value.trim(),
+                    specialization: specializationInput.value.trim(),
+                    doctor_commission: commissionInput.value || '0',
+                    is_default: defaultInput.checked
+                };
+                const response = await fetch(config.doctorApiUrl, {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRFToken': config.csrfToken || ''
+                    },
+                    body: JSON.stringify(doctorData)
+                });
+                const result = await response.json();
+                if (!response.ok || !result.success) {
+                    throw new Error(result.error || 'Unable to create doctor.');
+                }
+
+                const option = document.createElement('option');
+                option.value = name;
+                doctorList.appendChild(option);
+                doctorInput.value = name;
+                if (doctorData.is_default) {
+                    defaultDoctorName = name;
+                    window.POS_CONFIG.defaultDoctorName = name;
+                }
+                doctorInput.dispatchEvent(new Event('input', { bubbles: true }));
+                doctorInput.dispatchEvent(new Event('change', { bubbles: true }));
+                if (typeof saveCurrentState === 'function') {
+                    saveCurrentState();
+                    savePosDraft();
+                }
+
+                bootstrap.Modal.getOrCreateInstance(modalElement).hide();
+                form.reset();
+                showToast('Doctor created and selected.', 'success');
+            } catch (error) {
+                errorElement.textContent = error.message || 'Unable to create doctor.';
+                errorElement.hidden = false;
+            } finally {
+                submitButton.disabled = false;
+            }
+        });
+
+        modalElement.addEventListener('hidden.bs.modal', () => {
+            errorElement.hidden = true;
+            errorElement.textContent = '';
+        });
+    }
+
     // ── Bill Number Badge ──
     function updateBillNumberDisplay() {
         const badge = document.getElementById('runningBillNumber');
@@ -100,6 +516,8 @@
     // Check if ?mode=counter is present in URL
     document.addEventListener('DOMContentLoaded', () => {
         updateBillNumberDisplay();
+        initializePatientAutocomplete();
+        initializeDoctorQuickAdd();
         
         // ── Patient details Enter key navigation ──
         const navigationOrder = [
@@ -201,7 +619,7 @@
         document.getElementById('patientName').value = "";
         document.getElementById('patientAddress').value = tenantCity;
         document.getElementById('patientPhone').value = "";
-        document.getElementById('doctorName').value = window.POS_CONFIG?.defaultDoctorName || "";
+        document.getElementById('doctorName').value = defaultDoctorName;
 
         document.getElementById('patientName').readOnly = false;
         document.getElementById('patientAddress').readOnly = false;
@@ -213,7 +631,7 @@
 
     // Keyboard Shortcuts
     document.addEventListener('keydown', (e) => {
-        const results = document.querySelectorAll('.batch-item');
+        const results = getSearchNavigationItems();
 
         // Close H1/Narcotic alert modal on Enter
         const h1ModalEl = document.getElementById('h1AlertModal');
@@ -223,7 +641,7 @@
             return;
         }
 
-        // ESC close search dropdown or navigate back
+        // ESC close search dropdown; page-to-list / dashboard handled globally in base.html
         if (e.key === 'Escape') {
             const openModal = document.querySelector('.modal.show');
             if (openModal) {
@@ -231,18 +649,10 @@
             }
 
             if (!resultsDiv.classList.contains('d-none')) {
-                resultsDiv.classList.add('d-none');
+                e.preventDefault();
+                closeSearchResults();
                 searchInput.value = '';
-                searchSelectedIndex = -1;
                 return;
-            }
-
-            // If search dropdown is already closed, exit POS to Sales List
-            const backBtn = document.getElementById('posBackBtn');
-            if (backBtn) {
-                window.location.href = backBtn.href;
-            } else {
-                window.location.href = '/pos/list/';
             }
         }
 
@@ -255,21 +665,25 @@
             e.preventDefault(); document.getElementById('productSearch').focus();
         }
 
-        if (e.key === 'ArrowDown' && !resultsDiv.classList.contains('d-none')) {
+        if (e.key === 'ArrowDown' && document.activeElement === searchInput &&
+            !resultsDiv.classList.contains('d-none') && results.length > 0) {
             e.preventDefault();
             searchSelectedIndex = Math.min(searchSelectedIndex + 1, results.length - 1);
             updateSearchSelection();
         }
 
-        if (e.key === 'ArrowUp' && !resultsDiv.classList.contains('d-none')) {
+        if (e.key === 'ArrowUp' && document.activeElement === searchInput &&
+            !resultsDiv.classList.contains('d-none') && results.length > 0) {
             e.preventDefault();
             searchSelectedIndex = Math.max(searchSelectedIndex - 1, 0);
             updateSearchSelection();
         }
 
-        if (e.key === 'Enter' && searchSelectedIndex > -1 && !resultsDiv.classList.contains('d-none')) {
+        if (e.key === 'Enter' && document.activeElement === searchInput &&
+            !resultsDiv.classList.contains('d-none') && results.length > 0) {
             e.preventDefault();
-            results[searchSelectedIndex].querySelector('.add-btn').click();
+            const selectedIndex = searchSelectedIndex >= 0 ? searchSelectedIndex : 0;
+            results[selectedIndex]?.click();
         }
 
         if (e.key === 'F12') { e.preventDefault(); completeOrder(); }
@@ -326,6 +740,7 @@
             expiry: item.expiry_date ? item.expiry_date.substring(0, 7) : '',
             name: item.product_name,
             price: item.price,
+            purchase_price: parseFloat(item.purchase_price) || 0,
             quantity: item.quantity,
             tax_rate: item.tax_rate,
             total: item.total,
@@ -335,6 +750,34 @@
         renderCart();
         calculateDiscount('amt');
     }
+
+// Bill seedha EasyPrint agent (exe) se LX-310 par, bina preview ke
+    window.printBill = async function (invoiceId) {
+        const pageUrl = `/pos/print/${invoiceId}/`;
+        const notify = (msg, type) => (typeof showToast === 'function' ? showToast(msg, type) : alert(msg));
+        let billText;
+        try {
+            const resp = await fetch(`${pageUrl}?json=1`, { cache: 'no-store' });
+            billText = (await resp.json()).bill_text;
+            if (!billText) throw new Error('bill_text nahi mila');
+        } catch (err) {
+            // A4 / thermal setup: purana preview page
+            if (!window.open(pageUrl, '_blank')) window.location.href = pageUrl;
+            return;
+        }
+        try {
+            const res = await fetch('http://127.0.0.1:17171/print', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ bill_text: billText })
+            });
+            if (!res.ok) throw new Error((await res.json()).message);
+            if (typeof showToast === 'function') showToast('Bill printer ko bhej diya', 'success');
+        } catch (err) {
+            console.error('Print agent error:', err);
+            notify('Print nahi hua. Check karein ki EasyPrint chal raha hai.', 'error');
+        }
+    };
 
     function printInvoiceOffline(data) {
         const W = printSetup.paperSize === '58mm' ? 32 : (printSetup.paperSize === '80mm' ? 42 : 55);
@@ -493,20 +936,31 @@
     }
 
     function updateSearchSelection() {
-        const results = document.querySelectorAll('.batch-item');
+        const results = getSearchNavigationItems();
         results.forEach((el, idx) => {
-            if (idx === searchSelectedIndex) {
-                el.classList.add('selected-batch');
-                el.scrollIntoView({ block: 'nearest' });
-            } else {
-                el.classList.remove('selected-batch');
-            }
+            const selected = idx === searchSelectedIndex;
+            el.classList.toggle('selected-search-action', selected);
+            el.setAttribute('aria-selected', String(selected));
+            const selectedLabel = el.querySelector('.product-selected-label');
+            if (selectedLabel) selectedLabel.classList.toggle('d-none', !selected);
+            if (selected) el.scrollIntoView({ block: 'nearest' });
         });
     }
 
     // Product Search — In-Memory Master Store & Ultra-Fast Local Cache
     const searchInput = document.getElementById('productSearch');
     const resultsDiv = document.getElementById('searchResults');
+
+    function closeSearchResults() {
+        resultsDiv.classList.add('d-none');
+        searchInput.setAttribute('aria-expanded', 'false');
+        searchSelectedIndex = -1;
+        updateSearchSelection();
+    }
+
+    function getSearchNavigationItems() {
+        return resultsDiv.querySelectorAll('.product-search-result:not(.out-of-stock):not(.expired-product)');
+    }
 
     let _posSearchCache = {};           // query → API data
     let _posDebounceTimer = null;       // debounce handle
@@ -523,6 +977,22 @@
     function getTenantStorageKey(baseKey) {
         const tId = getTenantId();
         return tId ? `${baseKey}_${tId}` : baseKey;
+    }
+
+    function formatBatchNumber(value) {
+        const batchNumber = String(value ?? '').trim();
+        const scientificMatch = batchNumber.match(/^(\d+)(?:\.(\d+))?[eE]\+?(\d+)$/);
+        if (!scientificMatch) return batchNumber || '—';
+
+        const whole = scientificMatch[1];
+        const fraction = scientificMatch[2] || '';
+        const digits = whole + fraction;
+        const decimalPosition = whole.length + Number(scientificMatch[3]);
+        if (!Number.isSafeInteger(decimalPosition) || decimalPosition < digits.length || decimalPosition > 100) {
+            return batchNumber;
+        }
+
+        return digits + '0'.repeat(decimalPosition - digits.length);
     }
 
     function compactProduct(p) {
@@ -667,10 +1137,6 @@
                             await store.setItem('all_products', products);
                         } catch (e) {}
                     }
-                    if (searchInput && searchInput.value.trim().length === 0) {
-                        const active = _posProductMemoryStore.filter(p => !p.out_of_stock && p.batches?.length > 0);
-                        renderSearchResults({ results: (active.length > 0 ? active : _posProductMemoryStore).slice(0, 35) });
-                    }
                 }
             }
         } catch (err) {
@@ -774,31 +1240,22 @@
     }
     window.clearPosSearchCache = clearPosSearchCache;
 
-    async function showDefaultProducts() {
+    async function preloadTenantProducts() {
         try {
-            // 1. Instant display from in-memory / localStorage (0ms)
-            if (_posProductMemoryStore && _posProductMemoryStore.length > 0) {
-                const active = _posProductMemoryStore.filter(p => !p.out_of_stock && p.batches?.length > 0);
-                renderSearchResults({ results: (active.length > 0 ? active : _posProductMemoryStore).slice(0, 35) });
-            } else {
-                // Try localforage if localStorage was uninitialized
-                if (typeof localforage !== 'undefined') {
-                    try {
-                        const store = localforage.createInstance({ name: 'ep_product_cache' });
-                        const cached = await store.getItem('pos_products');
-                        if (Array.isArray(cached) && cached.length > 0) {
-                            setPosProductMemoryStore(cached);
-                            saveTenantBatchProductsToLocalStorage(cached);
-                            renderSearchResults({ results: _posProductMemoryStore.slice(0, 35) });
-                        }
-                    } catch (e) {}
-                }
+            if (_posProductMemoryStore.length === 0 && typeof localforage !== 'undefined') {
+                try {
+                    const store = localforage.createInstance({ name: 'ep_product_cache' });
+                    const cached = await store.getItem('pos_products');
+                    if (Array.isArray(cached) && cached.length > 0) {
+                        setPosProductMemoryStore(cached);
+                        saveTenantBatchProductsToLocalStorage(cached);
+                    }
+                } catch (e) {}
             }
 
-            // 2. Concurrently fetch all batchwise products in background
             syncTenantBatchProductsFromServer();
         } catch (err) {
-            console.error('[POS] Failed to load default products', err);
+            console.error('[POS] Failed to preload products', err);
         }
     }
 
@@ -806,9 +1263,7 @@
         try {
             resultsDiv.innerHTML = '';
             searchSelectedIndex = -1;
-            let batchIndex = 0;
 
-            // Safe data extraction - cap at max 30 to keep tablet/mobile DOM fast & responsive
             const rawProducts = data?.results || data?.products || data || [];
             const products = Array.isArray(rawProducts) ? rawProducts.slice(0, 30) : [];
 
@@ -821,13 +1276,14 @@
                         </button>
                     </div>`;
                 resultsDiv.classList.remove('d-none');
+                searchInput.setAttribute('aria-expanded', 'true');
                 return;
             }
 
             products.forEach(product => {
                 if (!product) return;
                 const productGroup = document.createElement('div');
-                productGroup.className = 'list-group-item p-3 border-bottom bg-white';
+                productGroup.className = 'list-group-item p-3 border-bottom bg-white product-search-result';
 
                 const prodName = product.name || product.product_name || 'Unnamed Product';
                 const prodContent = product.content || product.salt || '';
@@ -848,7 +1304,6 @@
                     : '';
 
                 if (isOutOfStock) {
-                    // Out of stock — show greyed card with substitute button
                     const safeNameForSub = prodName.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
                     productGroup.innerHTML = `
                         <div class="d-flex justify-content-between align-items-start">
@@ -867,96 +1322,207 @@
                                 </button>` : '<small class="text-muted" style="font-size:9px;">No content linked</small>'}
                             </div>
                         </div>`;
+                    productGroup.classList.add('out-of-stock');
                     resultsDiv.appendChild(productGroup);
-                    return; // no batches to render
+                    return;
                 }
 
-                let batchesHtml = '';
-                batches.forEach(b => {
-                    const price = Number(b.price || b.sale_price || b.mrp || 0);
-                    const batchNo = b.batch_no || b.batch_number || '—';
-                    const batchId = b.batch_id || b.id || 0;
-                    const expiry = b.expiry || b.expiry_date || '—';
-                    const stock = Number(b.stock !== undefined ? b.stock : (b.current_quantity !== undefined ? b.current_quantity : 0));
-                    const expired = isExpired(expiry);
-
-                    const borderClass = expired ? 'border-danger' : 'border-primary';
-                    const bgClass = expired ? 'bg-danger-soft' : 'bg-light';
-                    
-                    const itemData = JSON.stringify({
-                        id: product.id,
-                        batch_id: batchId,
-                        name: prodName,
-                        batch_no: batchNo,
-                        expiry: expiry,
-                        price: price,
-                        tax_rate: prodTax,
-                        stock: stock,
-                        schedule: prodSchedule
-                    }).replace(/'/g, '&#39;');
-
-                    const btnHtml = expired
-                        ? `<button type="button" class="btn btn-danger btn-sm ms-3 px-3 rounded-pill fw-bold" onclick="alert('Item is EXPIRED and CANNOT be sold!')"><i class="fas fa-ban me-1"></i>Expired</button>`
-                        : `<button type="button" class="btn btn-primary btn-sm ms-3 px-3 rounded-pill fw-bold add-btn" 
-                            onclick='addToCart(${itemData})'>+ ADD</button>`;
-
-                    batchesHtml += `
-                    <div class="d-flex justify-content-between align-items-center mt-2 p-3 rounded ${bgClass} border-start border-4 ${borderClass} batch-item" data-batch-index="${batchIndex++}" ${expired ? 'style="background-color: rgba(220, 53, 69, 0.08) !important; border-color: #dc3545 !important;"' : ''}>
-                        <div class="d-flex align-items-center flex-grow-1" style="min-width: 0;">
-                            <!-- Price & Batch -->
-                            <div class="d-flex flex-column justify-content-center" style="min-width: 140px;">
-                                <div class="fw-extrabold text-primary fs-5" style="font-family: 'JetBrains Mono', monospace; font-weight: 800;">₹${price.toFixed(2)}</div>
-                                <div class="mt-1">
-                                    <span class="badge ${expired ? 'bg-danger text-white' : 'bg-white text-dark'} border px-2 py-1" style="font-size: 0.78rem; font-family: 'JetBrains Mono', monospace;">B: ${batchNo}</span>
-                                </div>
-                            </div>
-                            
-                            <!-- Expiry Date (Centered & Large) -->
-                            <div class="flex-grow-1 px-3 d-flex align-items-center">
-                                <span class="${expired ? 'text-danger fw-bold' : 'text-dark fw-semibold'}" style="font-size: 0.9rem;">
-                                    <i class="far fa-clock me-1 text-muted"></i>Exp: <strong style="font-size: 0.95rem; font-family: 'JetBrains Mono', monospace;">${expiry}</strong>
-                                    ${expired ? ' <span class="badge bg-danger text-white ms-1">EXPIRED</span>' : ''}
-                                </span>
-                            </div>
-                            
-                            <!-- Stock Qty Badge -->
-                            <div class="px-2">
-                                <span class="badge ${expired ? 'bg-danger' : (stock <= 0 ? 'bg-secondary' : (stock <= 5 ? 'bg-warning text-dark' : 'bg-success'))} text-white px-3 py-2 fw-bold" style="font-size: 0.88rem; font-family: 'JetBrains Mono', monospace;">
-                                    ${expired ? 'Expired' : stock + ' left'}
-                                </span>
-                            </div>
-                        </div>
-                        <div class="ps-2">
-                            ${btnHtml}
-                        </div>
-                    </div>`;
-                });
-
                 const safeNameForSub = prodName.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+                const availableBatches = batches.filter(batch => {
+                    const stock = Number(batch.stock !== undefined ? batch.stock : batch.current_quantity) || 0;
+                    return stock > 0 && !isExpired(batch.expiry || batch.expiry_date);
+                });
+                const isExpiredProduct = batches.length > 0 && batches.every(batch =>
+                    isExpired(batch.expiry || batch.expiry_date)
+                );
+                const availableBatchCount = availableBatches.length;
+                const availableStockQuantity = availableBatches.reduce(
+                    (total, batch) => total + (Number(batch.stock !== undefined ? batch.stock : batch.current_quantity) || 0),
+                    0
+                );
+                const previewBatch = availableBatches[0] || batches[0];
+                const previewMrp = Number(previewBatch?.mrp_pack || previewBatch?.mrp) || 0;
+                const previewExpiry = previewBatch?.expiry || previewBatch?.expiry_date || '—';
                 productGroup.innerHTML = `
                     <div class="d-flex justify-content-between align-items-start mb-1">
-                        <div>
-                            <div class="fw-bold text-dark h6 mb-0">${prodName}</div>
+                        <div class="flex-grow-1 pe-2">
+                            <div class="fw-bold ${isExpiredProduct ? 'text-danger' : 'text-dark'} h6 mb-0">${prodName}</div>
                             <div class="mt-1">${contentBadge}${companyBadge}</div>
                             <div class="text-muted x-small mt-1">Packing: ${prodPacking} | Factor: ${prodFactor}</div>
                         </div>
                         <div class="d-flex flex-column align-items-end gap-1">
                             <span class="badge bg-info-soft text-info x-small">${batches.length} Batch(es)</span>
+                            ${isExpiredProduct ? '<span class="badge bg-danger"><i class="fas fa-ban me-1"></i>EXPIRED</span>' : ''}
+                            <span class="product-selected-label badge bg-primary d-none"><i class="fas fa-check me-1"></i>Selected</span>
                             <div class="d-flex gap-1 mt-1">
                                 ${prodContent ? `<button class="btn btn-outline-secondary btn-sm rounded-pill x-small px-2" onclick="openSubstitutes(${product.id}, '${safeNameForSub}')"><i class="fas fa-exchange-alt me-1"></i>Alt</button>` : ''}
                                 <button class="btn btn-outline-primary btn-sm rounded-pill x-small px-2" onclick="openProductHistoryInline(${product.id}, '${safeNameForSub}')"><i class="fas fa-history me-1"></i>History</button>
                             </div>
                         </div>
                     </div>
-                    <div class="batch-list">${batchesHtml}</div>
+                    <div class="d-flex flex-wrap align-items-center gap-2 mt-2 small">
+                        <span class="${isExpiredProduct ? 'text-danger fw-semibold' : 'text-muted'}">${isExpiredProduct ? 'Expired batch:' : 'Earliest in-stock batch:'}</span>
+                        <span class="badge bg-success-subtle text-success border border-success-subtle">MRP ₹${previewMrp.toFixed(2)}</span>
+                        <span class="badge ${isExpiredProduct ? 'bg-danger text-white border-danger' : 'bg-light text-secondary border'}"><i class="far fa-clock me-1"></i>Exp: ${previewExpiry}${isExpiredProduct ? ' · EXPIRED' : ''}</span>
+                        <span class="badge bg-primary-subtle text-primary border border-primary-subtle fs-6 fw-semibold">Stock Qty: ${availableStockQuantity}</span>
+                        <span class="text-muted">${availableBatchCount} in-stock batch${availableBatchCount === 1 ? '' : 'es'}</span>
+                    </div>
                 `;
+                if (isExpiredProduct) {
+                    productGroup.classList.add('expired-product');
+                    productGroup.setAttribute('aria-disabled', 'true');
+                }
+                const productData = compactProduct({
+                    ...product,
+                    name: prodName,
+                    packing: prodPacking,
+                    content: prodContent,
+                    company: prodCompany,
+                    tax_rate: prodTax,
+                    schedule: prodSchedule
+                });
+                const selectBatch = () => openBatchSelection(productData);
+                if (!isExpiredProduct) productGroup.setAttribute('role', 'option');
+                productGroup.setAttribute('aria-selected', 'false');
+                productGroup.tabIndex = -1;
+                productGroup.addEventListener('click', event => {
+                    if (!isExpiredProduct && !event.target.closest('button')) selectBatch();
+                });
                 resultsDiv.appendChild(productGroup);
             });
+            updateSearchSelection();
             resultsDiv.classList.remove('d-none');
+            searchInput.setAttribute('aria-expanded', 'true');
         } catch (renderErr) {
             console.error('[POS] Error in renderSearchResults:', renderErr);
         }
     }
+
+    const batchSelectModalEl = document.getElementById('batchSelectModal');
+    let pendingBatchSelection = null;
+
+    function openBatchSelection(product) {
+        const selectedProduct = compactProduct(product);
+        const batchList = document.getElementById('batchSelectList');
+        const emptyState = document.getElementById('batchSelectEmpty');
+        const modal = bootstrap.Modal.getOrCreateInstance(batchSelectModalEl);
+
+        pendingBatchSelection = null;
+        closeSearchResults();
+        document.getElementById('batchSelectModalTitle').textContent = selectedProduct.name || 'Select batch';
+        document.getElementById('batchSelectModalSubtitle').textContent = [
+            selectedProduct.company,
+            selectedProduct.packing,
+            `${selectedProduct.batches.length} batch${selectedProduct.batches.length === 1 ? '' : 'es'}`
+        ].filter(Boolean).join(' · ');
+        batchList.replaceChildren();
+        emptyState.classList.toggle('d-none', selectedProduct.batches.length > 0);
+
+        selectedProduct.batches.forEach(batch => {
+            const batchNumber = batch.batch_no || '—';
+            const expiry = batch.expiry || '—';
+            const stock = Number(batch.stock) || 0;
+            const price = Number(batch.price) || 0;
+            const expired = isExpired(expiry);
+            const unavailable = expired || stock <= 0;
+            const option = document.createElement('button');
+            option.type = 'button';
+            option.className = `batch-choice-option ${expired ? 'is-expired' : 'is-available'}`;
+            option.disabled = unavailable;
+
+            const row = document.createElement('span');
+            row.className = 'row align-items-center g-2';
+
+            const batchDetails = document.createElement('span');
+            batchDetails.className = 'col-md-4';
+            const batchLabel = document.createElement('span');
+            batchLabel.className = 'd-block fw-bold text-dark';
+            batchLabel.textContent = `Batch ${formatBatchNumber(batchNumber)}`;
+            const expiryLabel = document.createElement('span');
+            expiryLabel.className = `d-block small ${expired ? 'text-danger fw-semibold' : 'text-muted'}`;
+            expiryLabel.textContent = `Expiry: ${expiry}${expired ? ' · Expired' : ''}`;
+            batchDetails.append(batchLabel, expiryLabel);
+
+            const priceDetails = document.createElement('span');
+            priceDetails.className = 'col-md-3';
+            const priceLabel = document.createElement('span');
+            priceLabel.className = 'd-block fw-bold text-success';
+            priceLabel.textContent = `₹${price.toFixed(2)}`;
+            const priceCaption = document.createElement('span');
+            priceCaption.className = 'd-block small text-muted';
+            priceCaption.textContent = 'Unit price';
+            priceDetails.append(priceLabel, priceCaption);
+
+            const stockDetails = document.createElement('span');
+            stockDetails.className = 'col-md-3';
+            const stockLabel = document.createElement('span');
+            stockLabel.className = `badge ${expired ? 'bg-danger' : stock <= 0 ? 'bg-secondary' : stock <= 5 ? 'bg-warning text-dark' : 'bg-success'}`;
+            stockLabel.textContent = `${stock} in stock`;
+            stockDetails.append(stockLabel);
+
+            const actionDetails = document.createElement('span');
+            actionDetails.className = 'col-md-2 text-md-end';
+            const actionLabel = document.createElement('span');
+            actionLabel.className = `small fw-semibold ${expired ? 'text-danger' : unavailable ? 'text-muted' : 'text-success'}`;
+            actionLabel.textContent = expired ? 'Expired' : stock <= 0 ? 'Out of stock' : 'Select';
+            actionDetails.append(actionLabel);
+
+            row.append(batchDetails, priceDetails, stockDetails, actionDetails);
+            option.appendChild(row);
+            option.setAttribute('aria-label', `${batchNumber}, expiry ${expiry}, ${stock} in stock, ${expired ? 'expired' : unavailable ? 'out of stock' : 'select batch'}`);
+            option.addEventListener('click', () => {
+                pendingBatchSelection = {
+                    id: selectedProduct.id,
+                    batch_id: batch.batch_id,
+                    name: selectedProduct.name,
+                    batch_no: batch.batch_no,
+                    expiry: batch.expiry,
+                    price: batch.price,
+                    purchase_price: parseFloat(batch.purchase_price) || 0,
+                    tax_rate: selectedProduct.tax_rate,
+                    stock: batch.stock,
+                    schedule: selectedProduct.schedule
+                };
+                modal.hide();
+            });
+            batchList.appendChild(option);
+        });
+
+        batchSelectModalEl.addEventListener('shown.bs.modal', () => {
+            const firstAvailable = batchList.querySelector('.batch-choice-option:not(:disabled)');
+            (firstAvailable || batchSelectModalEl.querySelector('[data-bs-dismiss="modal"]')).focus();
+        }, { once: true });
+        modal.show();
+    }
+
+    batchSelectModalEl.addEventListener('hidden.bs.modal', () => {
+        const selectedBatch = pendingBatchSelection;
+        pendingBatchSelection = null;
+        if (selectedBatch) {
+            addToCart(selectedBatch);
+            return;
+        }
+
+        if (searchInput.value.trim()) {
+            resultsDiv.classList.remove('d-none');
+            searchInput.setAttribute('aria-expanded', 'true');
+            searchInput.focus();
+        }
+    });
+
+    batchSelectModalEl.addEventListener('keydown', event => {
+        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+        const options = Array.from(batchSelectModalEl.querySelectorAll('.batch-choice-option:not(:disabled)'));
+        if (!options.length) return;
+
+        event.preventDefault();
+        const currentIndex = options.indexOf(document.activeElement);
+        const direction = event.key === 'ArrowDown' ? 1 : -1;
+        const nextIndex = currentIndex < 0
+            ? (direction > 0 ? 0 : options.length - 1)
+            : (currentIndex + direction + options.length) % options.length;
+        options[nextIndex].focus();
+    });
 
     let _currentSearchSeq = 0;
 
@@ -964,7 +1530,7 @@
         const query = e.target.value.trim();
         if (query.length < 1) { 
             clearTimeout(_posDebounceTimer);
-            showDefaultProducts();
+            closeSearchResults();
             return; 
         }
 
@@ -982,15 +1548,18 @@
             if (!localMatches || localMatches.length === 0) {
                 if (typeof OfflineSync !== 'undefined') {
                     OfflineSync.searchOfflineProducts(query, 'pos').then(res => {
-                        if (res && res.length > 0) renderSearchResults(res);
-                        else {
+                        if (res && res.length > 0) {
+                            renderSearchResults(res);
+                        } else {
                             resultsDiv.innerHTML = '<div class="p-3 text-center text-muted small"><i class="fas fa-search me-1"></i>No matching medicine found offline.</div>';
                             resultsDiv.classList.remove('d-none');
+                            searchInput.setAttribute('aria-expanded', 'true');
                         }
                     }).catch(() => {});
                 } else {
                     resultsDiv.innerHTML = '<div class="p-3 text-center text-muted small"><i class="fas fa-search me-1"></i>No matching medicine found offline.</div>';
                     resultsDiv.classList.remove('d-none');
+                    searchInput.setAttribute('aria-expanded', 'true');
                 }
             }
             return;
@@ -1041,25 +1610,25 @@
 
     searchInput.addEventListener('focus', () => {
         if (searchInput.value.trim().length === 0) {
-            showDefaultProducts();
+            closeSearchResults();
         }
     });
 
     document.addEventListener('click', (e) => {
         if (!searchInput.contains(e.target) && !resultsDiv.contains(e.target)) {
-            resultsDiv.classList.add('d-none');
+            closeSearchResults();
         }
     });
 
-    // Load default products on load
+    // Preload the local POS catalog without opening search results.
     window.addEventListener('load', () => {
-        showDefaultProducts();
+        preloadTenantProducts();
     });
 
     // ── Substitute lookup ──────────────────────────────────────────
     async function openSubstitutes(productId, productName) {
         // Close search dropdown
-        resultsDiv.classList.add('d-none');
+        closeSearchResults();
 
         document.getElementById('subModalSubtitle').textContent = `Substitutes for: ${productName}`;
         document.getElementById('substituteLoader').classList.remove('d-none');
@@ -1099,7 +1668,7 @@
                 const btnHtml = expired
                     ? `<button type="button" class="btn btn-danger btn-sm px-3 rounded-pill fw-bold" onclick="alert('Item &quot;${s.name.replace(/"/g, '&quot;').replace(/'/g, "\\'")}&quot; is EXPIRED (Exp: ${b.expiry}) and CANNOT be sold!')"><i class="fas fa-ban me-1"></i>Expired</button>`
                     : `<button type="button" class="btn btn-success btn-sm px-3 rounded-pill fw-bold"
-                            onclick='addToCart({id:${s.id},batch_id:${b.batch_id},name:"${s.name.replace(/"/g,"&quot;")}",batch_no:"${b.batch_no}",expiry:"${b.expiry}",price:${b.price},tax_rate:${s.tax_rate},stock:${b.stock},schedule:"${(s.schedule || '').replace(/"/g,'&quot;')}"}); bootstrap.Modal.getInstance(document.getElementById("substituteModal")).hide();'>
+                            onclick='addToCart({id:${s.id},batch_id:${b.batch_id},name:"${s.name.replace(/"/g,"&quot;")}",batch_no:"${b.batch_no}",expiry:"${b.expiry}",price:${b.price},purchase_price:${parseFloat(b.purchase_price) || 0},tax_rate:${s.tax_rate},stock:${b.stock},schedule:"${(s.schedule || '').replace(/"/g,'&quot;')}"}); bootstrap.Modal.getInstance(document.getElementById("substituteModal")).hide();'>
                             + ADD
                         </button>`;
                 
@@ -1154,7 +1723,7 @@
 
     async function openProductHistoryInline(productId, productName) {
         // Close search dropdown to keep it clean
-        resultsDiv.classList.add('d-none');
+        closeSearchResults();
 
         document.getElementById('historyModalProductName').textContent = productName;
         
@@ -1292,6 +1861,7 @@
                 batch_no: product.batch_no,
                 expiry: product.expiry,
                 price: product.price,
+                purchase_price: parseFloat(product.purchase_price) || 0,
                 tax_rate: product.tax_rate,
                 quantity: 1,
                 max_stock: product.stock
@@ -1300,7 +1870,7 @@
 
         searchInput.value = '';
 
-        resultsDiv.classList.add('d-none');
+        closeSearchResults();
 
         shouldFocusLastQty = true;
 
@@ -1309,16 +1879,16 @@
 
     function renderCart() {
         const tbody = document.querySelector('#posTable tbody');
+        const table = document.getElementById('posTable');
         const emptyState = document.getElementById('emptyState');
 
         tbody.innerHTML = '';
 
         if (cart.length === 0) {
-
+            table.classList.add('pos-table-empty');
             emptyState.classList.remove('d-none');
-
         } else {
-
+            table.classList.remove('pos-table-empty');
             emptyState.classList.add('d-none');
 
             cart.forEach((item, index) => {
@@ -1330,6 +1900,7 @@
                 const taxAmount = item.price - basePrice;
 
                 const totalTaxAmount = taxAmount * item.quantity;
+                const batchNoDisplay = formatBatchNumber(item.batch_no);
 
                 const tr = document.createElement('tr');
 
@@ -1339,11 +1910,12 @@
                     <td class="ps-4">
                         <div class="fw-bold text-dark small">${item.name}</div>
                         <div class="text-muted x-small">Exp: ${item.expiry}</div>
+                        <div class="below-cost-badge d-none mt-1"></div>
                     </td>
 
                     <td>
                         <div class="badge bg-light text-muted x-small">
-                            B: ${item.batch_no}
+                            B: ${batchNoDisplay}
                         </div>
                     </td>
 
@@ -1736,12 +2308,134 @@
             }
 
             // Update footer counters
-            const itemCount = cart.reduce((sum, item) => sum + (parseInt(item.quantity) || 0), 0);
+            // Items = list me kitne product hain (qty ka jod nahi)
+            const itemCount = cart.length;
             document.getElementById('cartItemCount').innerText = `${itemCount} item${itemCount !== 1 ? 's' : ''}`;
             document.getElementById('cartTotal').innerText = grandTotal.toFixed(2);
+
+            updateBelowCostIndicators(ratio);
         } catch (e) {
             console.error("Error in calculateGrandTotal:", e);
         }
+    }
+
+    function getDiscountRatio() {
+        const gross = cart.reduce((sum, item) => {
+            const price = parseFloat(item.price) || 0;
+            const qty = parseInt(item.quantity) || 0;
+            return sum + (price * qty);
+        }, 0);
+        const discount = parseFloat(document.getElementById('summaryDiscount')?.value) || 0;
+        if (gross <= 0) return 1;
+        return Math.max(0, (gross - discount) / gross);
+    }
+
+    function getBelowCostItems(discountRatio = null) {
+        const ratio = discountRatio !== null ? discountRatio : getDiscountRatio();
+        const flagged = [];
+        cart.forEach((item, index) => {
+            const purchasePrice = parseFloat(item.purchase_price) || 0;
+            const salePrice = parseFloat(item.price) || 0;
+            const qty = parseInt(item.quantity) || 0;
+            if (purchasePrice <= 0 || qty <= 0) return;
+
+            const effectiveSaleRate = salePrice * ratio;
+            if (effectiveSaleRate < purchasePrice - 0.005) {
+                const lossPerUnit = purchasePrice - effectiveSaleRate;
+                flagged.push({
+                    index,
+                    name: item.name,
+                    batch_no: item.batch_no || '—',
+                    quantity: qty,
+                    purchase_price: purchasePrice,
+                    effective_rate: effectiveSaleRate,
+                    loss_amount: lossPerUnit * qty
+                });
+            }
+        });
+        return flagged;
+    }
+
+    function updateBelowCostIndicators(discountRatio = null) {
+        const flagged = getBelowCostItems(discountRatio);
+        const flaggedByIndex = new Map(flagged.map(entry => [entry.index, entry]));
+
+        const rows = document.querySelectorAll('#posTable tbody tr');
+        rows.forEach((row, index) => {
+            const badge = row.querySelector('.below-cost-badge');
+            const entry = flaggedByIndex.get(index);
+            if (entry) {
+                row.classList.add('table-danger');
+                if (badge) {
+                    badge.classList.remove('d-none');
+                    badge.innerHTML = `<span class="badge bg-danger text-white x-small"><i class="fas fa-exclamation-triangle me-1"></i>Below P.Rate (₹${entry.purchase_price.toFixed(2)}) · Eff: ₹${entry.effective_rate.toFixed(2)}</span>`;
+                }
+            } else {
+                row.classList.remove('table-danger');
+                if (badge) {
+                    badge.classList.add('d-none');
+                    badge.innerHTML = '';
+                }
+            }
+        });
+
+        const banner = document.getElementById('belowCostBanner');
+        const bannerText = document.getElementById('belowCostBannerText');
+        if (banner && bannerText) {
+            if (flagged.length > 0) {
+                const totalLoss = flagged.reduce((sum, entry) => sum + entry.loss_amount, 0);
+                bannerText.textContent = ` ${flagged.length} item${flagged.length > 1 ? 's' : ''} purchase rate se kam par hain (Est. Loss: ₹${totalLoss.toFixed(2)}).`;
+                banner.classList.remove('d-none');
+            } else {
+                banner.classList.add('d-none');
+                bannerText.textContent = '';
+            }
+        }
+    }
+
+    function confirmBelowCostSale(flaggedItems) {
+        const modalEl = document.getElementById('belowCostWarningModal');
+        const tbody = document.getElementById('belowCostWarningBody');
+        const totalLossEl = document.getElementById('belowCostTotalLoss');
+        const proceedBtn = document.getElementById('btnProceedBelowCost');
+
+        if (!modalEl || !tbody || !totalLossEl || !proceedBtn) {
+            const lines = flaggedItems.map(
+                it => `${it.name} (B:${it.batch_no}) — P.Rate ₹${it.purchase_price.toFixed(2)}, Sale ₹${it.effective_rate.toFixed(2)}, Loss ₹${it.loss_amount.toFixed(2)}`
+            ).join('\n');
+            return Promise.resolve(confirm(`WARNING: Sale below purchase rate!\n\n${lines}\n\nKya aap fir bhi bill save karna chahte hain?`));
+        }
+
+        const totalLoss = flaggedItems.reduce((sum, entry) => sum + entry.loss_amount, 0);
+        tbody.innerHTML = flaggedItems.map(entry => `
+            <tr class="table-danger">
+                <td class="fw-semibold">${entry.name}</td>
+                <td>${formatBatchNumber(entry.batch_no)}</td>
+                <td class="text-center">${entry.quantity}</td>
+                <td class="text-end">₹${entry.purchase_price.toFixed(2)}</td>
+                <td class="text-end fw-semibold">₹${entry.effective_rate.toFixed(2)}</td>
+                <td class="text-end fw-bold text-danger">-₹${entry.loss_amount.toFixed(2)}</td>
+            </tr>
+        `).join('');
+        totalLossEl.textContent = `-₹${totalLoss.toFixed(2)}`;
+
+        return new Promise((resolve) => {
+            let confirmed = false;
+            const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+
+            const onProceed = () => {
+                confirmed = true;
+                modal.hide();
+            };
+            const onHidden = () => {
+                proceedBtn.removeEventListener('click', onProceed);
+                resolve(confirmed);
+            };
+
+            proceedBtn.addEventListener('click', onProceed, { once: true });
+            modalEl.addEventListener('hidden.bs.modal', onHidden, { once: true });
+            modal.show();
+        });
     }
 
     function calculateDiscount(changed) {
@@ -1834,6 +2528,15 @@
         if (cart.length === 0) return alert('Bill is empty');
         if (!validatePatientDetails()) return;
 
+        // Warn user if any item's effective selling rate is below its purchase rate
+        const belowCostItems = getBelowCostItems();
+        if (belowCostItems.length > 0) {
+            const shouldProceed = await confirmBelowCostSale(belowCostItems);
+            if (!shouldProceed) {
+                return;
+            }
+        }
+
         const checkoutBtn = document.querySelector('.btn-success.btn-lg');
         if (checkoutBtn) { checkoutBtn.disabled = true; }
         showLoader('Generating bill...');
@@ -1869,6 +2572,7 @@
                 deductSoldItemsFromPosCache(data.items);
                 const fakeInvoiceId = 'OFFLINE_' + Date.now();
                 await OfflineSync.queueRequest(OfflineSync.salesStore, '/pos/', data, 'Sale saved offline!');
+                rememberPatientName(data.patient_name);
                 
                 // Show offline success modal
                 document.getElementById('successInvoiceNum').textContent = "Pending Sync";
@@ -1937,6 +2641,7 @@
                 const response = await fetch('/pos/', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCookie('csrftoken') }, body: JSON.stringify(data) });
                 const result = await response.json();
                 if (result.success) {
+                    rememberPatientName(data.patient_name);
                     // Update in-memory & offline cache with remaining stock immediately
                     deductSoldItemsFromPosCache(data.items);
                     if (typeof OfflineSync !== 'undefined') {
@@ -1947,19 +2652,7 @@
                     
                     document.getElementById('btnSuccessPrint').style.display = 'inline-block';
                     document.getElementById('btnSuccessPrint').onclick = async () => {
-                        try {
-                            const directResp = await fetch(`/pos/print-direct/${result.invoice_id}/`);
-                            const directRes = await directResp.json();
-                            if (directRes.success) {
-                                showToast(`Printing directly to "${directRes.printer}"...`, 'success');
-                            } else {
-                                console.warn("Direct printing failed: " + directRes.error);
-                                window.open(`/pos/print/${result.invoice_id}/`, '_blank');
-                            }
-                        } catch (err) {
-                            console.error("Direct printing request error: ", err);
-                            window.open(`/pos/print/${result.invoice_id}/`, '_blank');
-                        }
+                        await window.printBill(result.invoice_id);
                         setTimeout(() => resetPOS(result.next_invoice_number), 500);
                     };
                     
@@ -2023,6 +2716,7 @@
                     }, { once: true });
                 } else if (result.queued) {
                     // Service Worker queued it offline & update cache stock
+                    rememberPatientName(data.patient_name);
                     deductSoldItemsFromPosCache(data.items);
                     document.getElementById('successInvoiceNum').textContent = "Pending Sync";
                     document.getElementById('btnSuccessPrint').style.display = 'inline-block';
@@ -2099,7 +2793,7 @@
 let bills = [{
     id: Date.now(),
     cart: [],
-    patient: { name: '', address: '', phone: '', doctor: '' },
+    patient: { name: '', address: tenantCity, phone: '', doctor: defaultDoctorName },
     active: true
 }];
 let activeBillIndex = 0;
@@ -2175,7 +2869,7 @@ window.clearPosDraftAndReset = function() {
     bills = [{
         id: Date.now(),
         cart: [],
-        patient: { name: '', address: '', phone: '', doctor: '' },
+        patient: { name: '', address: tenantCity, phone: '', doctor: defaultDoctorName },
         active: true
     }];
     activeBillIndex = 0;
@@ -2217,7 +2911,7 @@ function addNewBill() {
     const newBill = {
         id: Date.now(),
         cart: [],
-        patient: { name: '', address: '', phone: '', doctor: '' },
+        patient: { name: '', address: tenantCity, phone: '', doctor: defaultDoctorName },
         active: true
     };
     bills.push(newBill);
@@ -2244,9 +2938,9 @@ function addNewBill() {
         const bill = bills[index];
         cart = [...bill.cart];
         if (document.getElementById('patientName')) document.getElementById('patientName').value = bill.patient.name || '';
-        if (document.getElementById('patientAddress')) document.getElementById('patientAddress').value = bill.patient.address || '';
+        if (document.getElementById('patientAddress')) document.getElementById('patientAddress').value = bill.patient.address || tenantCity;
         if (document.getElementById('patientPhone')) document.getElementById('patientPhone').value = bill.patient.phone || '';
-        if (document.getElementById('doctorName')) document.getElementById('doctorName').value = bill.patient.doctor || '';
+        if (document.getElementById('doctorName')) document.getElementById('doctorName').value = bill.patient.doctor || defaultDoctorName;
         
         renderCart(); 
     }
@@ -2332,7 +3026,7 @@ function addNewBill() {
         bills = [{
             id: Date.now(),
             cart: [],
-            patient: { name: '', address: '', phone: '', doctor: '' },
+            patient: { name: '', address: tenantCity, phone: '', doctor: defaultDoctorName },
             active: true
         }];
         activeBillIndex = 0;
@@ -2347,7 +3041,7 @@ function addNewBill() {
         const isCounterMode = !document.getElementById('counterSaleBanner').classList.contains('d-none');
         document.getElementById('patientAddress').value = isCounterMode ? 'COUNTER' : tenantCity;
         document.getElementById('patientPhone').value = '';
-        document.getElementById('doctorName').value = '';
+        document.getElementById('doctorName').value = isCounterMode ? 'SELF' : defaultDoctorName;
         document.getElementById('summaryDiscount').value = '0';
         document.getElementById('summaryDiscountPerc').value = '0';
         document.getElementById('patientName').classList.remove('is-invalid');
@@ -2900,4 +3594,3 @@ function addNewBill() {
             }
         });
     }
-

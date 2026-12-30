@@ -174,6 +174,12 @@
                 <label class="btn payment-btn" for="payCredit"><i class="fas fa-user-tag"></i> Credit</label>
             </div>
 
+            <div id="belowCostBanner" class="alert alert-warning d-none py-2 px-3 mb-2 small border-warning" role="alert">
+                <i class="fas fa-exclamation-triangle me-1 text-danger"></i>
+                <strong class="text-danger">Below Purchase Rate!</strong>
+                <span id="belowCostBannerText"></span>
+            </div>
+
             <div class="pos-pay-footer">
                 <div class="pos-total">
                     <div class="pos-total-label">
@@ -843,6 +849,61 @@
     </div>
 </div>
 
+<!-- Below Purchase Rate Warning Modal -->
+<div class="modal fade" id="belowCostWarningModal" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-content border-0 shadow-lg rounded-4 overflow-hidden">
+            <div class="modal-header border-0 pb-2" style="background: linear-gradient(135deg, #fff5f5, #ffe3e3);">
+                <div class="d-flex align-items-center gap-2">
+                    <div class="d-inline-flex align-items-center justify-content-center rounded-circle bg-white shadow-sm"
+                         style="width: 42px; height: 42px;">
+                        <i class="fas fa-exclamation-triangle text-danger fa-lg"></i>
+                    </div>
+                    <div>
+                        <h5 class="modal-title fw-bold text-danger mb-0">Warning: Sale Below Purchase Rate!</h5>
+                        <small class="text-muted">Kuch items purchase rate se kam price par sale ho rahe hain.</small>
+                    </div>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-3">
+                <p class="small text-muted mb-2">
+                    Neeche diye gaye items effective sale rate (discount ke baad) purchase rate se kam hain. Ye galti <strong>Bill-wise aur Daily Profit Report</strong> me show hogi.
+                </p>
+                <div class="table-responsive">
+                    <table class="table table-sm table-bordered align-middle mb-2 small">
+                        <thead class="table-light">
+                            <tr>
+                                <th>Medicine</th>
+                                <th>Batch</th>
+                                <th class="text-center">Qty</th>
+                                <th class="text-end">Purchase Rate</th>
+                                <th class="text-end">Sale Rate</th>
+                                <th class="text-end text-danger">Est. Loss</th>
+                            </tr>
+                        </thead>
+                        <tbody id="belowCostWarningBody"></tbody>
+                        <tfoot class="table-danger fw-bold">
+                            <tr>
+                                <td colspan="5" class="text-end">Total Estimated Loss:</td>
+                                <td class="text-end text-danger" id="belowCostTotalLoss">₹0.00</td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+            </div>
+            <div class="modal-footer border-0 pt-0 justify-content-between">
+                <button type="button" class="btn btn-outline-secondary rounded-pill px-4 fw-semibold" id="btnCancelBelowCost" data-bs-dismiss="modal">
+                    <i class="fas fa-edit me-1"></i> Wapas Jayein / Fix Karein
+                </button>
+                <button type="button" class="btn btn-danger rounded-pill px-4 fw-bold" id="btnProceedBelowCost">
+                    <i class="fas fa-check me-1"></i> Warning Ignore Karein &amp; Save Bill
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <!-- Success Checkout Modal -->
 <div class="modal fade" id="checkoutSuccessModal" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
     <div class="modal-dialog modal-dialog-centered">
@@ -898,5 +959,5 @@
         csrfToken: '{{ csrf_token }}'
     };
 </script>
-<script src="{% static 'js/sales/pos.js' %}?v=2.8.8"></script>
+<script src="{% static 'js/sales/pos.js' %}?v=2.9.0"></script>
 {% endblock %}
